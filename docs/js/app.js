@@ -14,7 +14,15 @@ import { lineData, nextPassages, estimateVehicles, vehicleCoord, hhmm } from './
 import { checkForUpdate } from './update.js';
 import { h, icon, badge, badges, waitLabel, isMajorType, isTramType } from './ui.js';
 
-const VERSION = '0.2.0';
+const VERSION = '0.2.1';
+
+// replaceChildren/append affichent « null » pour un enfant absent : on ignore null, undefined et false.
+for (const proto of [Element.prototype, DocumentFragment.prototype]) {
+  for (const name of ['replaceChildren', 'append']) {
+    const orig = proto[name];
+    proto[name] = function (...kids) { return orig.apply(this, kids.filter((k) => k != null && k !== false)); };
+  }
+}
 const STYLE_URL = 'https://tiles.openfreemap.org/styles/liberty';
 const FALLBACK_STYLE = {
   version: 8,
@@ -584,11 +592,11 @@ async function renderLine(netId, routeId, tab = 'ligne', query, alive) {
       ? h('select.dir-select', { 'aria-label': 'Direction', onchange: (e) => { di = +e.target.value; changed(); } },
         data.directions.map((x, i) => h('option', { value: i, selected: i === di }, x.headsign)))
       : null;
-    dirBar.replaceChildren(
+    dirBar.replaceChildren(...[
       badge(route),
       h('div.dir-main', h('div.small.muted', 'Direction'), select || h('div.dir-name', '→ ', d.headsign)),
       data.directions.length > 1 ? actionBtn('swap', 'Changer de direction', () => { di = (di + 1) % data.directions.length; changed(); }) : null,
-    );
+    ].filter(Boolean));
   };
   const changed = () => {
     sessionStorage.setItem(`dir:${netId}:${routeId}`, data.directions[di].headsign);
@@ -814,14 +822,19 @@ function loadInView() {
   metas.slice(0, 8).forEach((m) => ensure(m.id).catch(() => {}));
 }
 
+// La carte est déplacée d'un écran à l'autre : on garde une référence à son élément, car
+// getElementById ne la retrouve plus si son conteneur vient d'être retiré du document.
+let mapEl = null;
+const getMapEl = () => (mapEl ||= $('map'));
+
 function showMapIn(container) {
-  const el = $('map');
+  const el = getMapEl();
   container.append(el);
   app.map?.resize();
 }
 
 function parkMap() {
-  const el = $('map');
+  const el = getMapEl();
   if (el.parentElement !== $('map-park')) $('map-park').append(el);
   const map = app.map;
   if (map?.getSource('line')) {
