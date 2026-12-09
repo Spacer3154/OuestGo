@@ -289,7 +289,7 @@ function setupOnlineStatus() {
 
 function registerServiceWorker() {
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('sw.js').catch((e) => console.warn('[OuestGo] SW non enregistré', e));
+    navigator.serviceWorker.register('sw.js').catch((e) => console.warn('[WestGo] SW non enregistré', e));
   }
 }
 
@@ -345,7 +345,7 @@ async function main() {
     'bottom-right',
   );
   map.on('load', () => addStopLayers(map, state.network, style));
-  window.ouestgo = { map, state }; // pratique pour déboguer depuis la console
+  window.westgo = { map, state }; // pratique pour déboguer depuis la console
 }
 
 main().catch((e) => {

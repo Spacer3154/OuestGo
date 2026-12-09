@@ -1,9 +1,9 @@
-// Service Worker OuestGo : coquille de l'app en cache, données réseau et carte disponibles hors-ligne.
+// Service Worker WestGo : coquille de l'app en cache, données réseau et carte disponibles hors-ligne.
 // Pensez à incrémenter VERSION à chaque modification des fichiers de la coquille.
 const VERSION = 'v2';
-const SHELL_CACHE = `ouestgo-shell-${VERSION}`;
-const DATA_CACHE = 'ouestgo-data';
-const MAP_CACHE = 'ouestgo-map';
+const SHELL_CACHE = `westgo-shell-${VERSION}`;
+const DATA_CACHE = 'westgo-data';
+const MAP_CACHE = 'westgo-map';
 const MAP_CACHE_MAX = 3000; // tuiles, polices, sprites
 
 const SHELL = [
@@ -32,7 +32,7 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('ouestgo-shell-') && k !== SHELL_CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('westgo-shell-') && k !== SHELL_CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });

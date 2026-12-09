@@ -67,8 +67,8 @@ jobs:
           fi
           IFS=. read -r MA MI PA <<< "${NAME%%-*}"
           echo "name=$NAME" >> "$GITHUB_OUTPUT"
-          echo "OUESTGO_VERSION_NAME=$NAME" >> "$GITHUB_ENV"
-          echo "OUESTGO_VERSION_CODE=$((MA * 10000 + MI * 100 + PA))" >> "$GITHUB_ENV"
+          echo "WESTGO_VERSION_NAME=$NAME" >> "$GITHUB_ENV"
+          echo "WESTGO_VERSION_CODE=$((MA * 10000 + MI * 100 + PA))" >> "$GITHUB_ENV"
 
       - name: Dépendances et copie de la PWA
         run: |
@@ -82,8 +82,8 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
           if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ]; then
-            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/ouestgo.jks"
-            echo "OUESTGO_KEYSTORE_FILE=$RUNNER_TEMP/ouestgo.jks" >> "$GITHUB_ENV"
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/westgo.jks"
+            echo "WESTGO_KEYSTORE_FILE=$RUNNER_TEMP/westgo.jks" >> "$GITHUB_ENV"
             echo "signed=true" >> "$GITHUB_OUTPUT"
           else
             echo "::notice::Pas de keystore en secret : APK debug."
@@ -93,9 +93,9 @@ jobs:
       - name: Build
         working-directory: android
         env:
-          OUESTGO_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          OUESTGO_KEY_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          OUESTGO_KEY_ALIAS: ouestgo
+          WESTGO_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          WESTGO_KEY_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          WESTGO_KEY_ALIAS: westgo
         run: |
           chmod +x gradlew
           if [ "${{ steps.ks.outputs.signed }}" = "true" ]; then
@@ -106,12 +106,12 @@ jobs:
             SRC=app/build/outputs/apk/debug/app-debug.apk
           fi
           mkdir -p "$RUNNER_TEMP/out"
-          cp "$SRC" "$RUNNER_TEMP/out/OuestGo-${{ steps.v.outputs.name }}.apk"
+          cp "$SRC" "$RUNNER_TEMP/out/WestGo-${{ steps.v.outputs.name }}.apk"
           ls -la "$RUNNER_TEMP/out"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: OuestGo-${{ steps.v.outputs.name }}
+          name: WestGo-${{ steps.v.outputs.name }}
           path: ${{ runner.temp }}/out/*.apk
 
       - name: Publier la release
@@ -127,12 +127,12 @@ jobs:
             KIND="APK de debug (signature de développement)."
           fi
           cat > "$RUNNER_TEMP/notes.md" <<NOTES
-          Application Android OuestGo ${TAG}. ${KIND}
+          Application Android WestGo ${TAG}. ${KIND}
 
           Installation : téléchargez le fichier .apk ci-dessous depuis votre téléphone Android (8.0 ou plus),
           ouvrez-le et autorisez l'installation depuis cette source si Android le demande.
           NOTES
           gh release create "$TAG" "$RUNNER_TEMP"/out/*.apk \
-            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "OuestGo ${TAG}" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "WestGo ${TAG}" \
             --notes-file "$RUNNER_TEMP/notes.md" \
             || gh release upload "$TAG" "$RUNNER_TEMP"/out/*.apk --repo "$GITHUB_REPOSITORY" --clobber

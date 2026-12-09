@@ -8,14 +8,14 @@ def androidxJunitVersion = rootProject.ext.androidxJunitVersion
 def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 
 android {
-    namespace = "io.github.spacer3154.ouestgo"
+    namespace = "io.github.spacer3154.westgo"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "io.github.spacer3154.ouestgo"
+        applicationId "io.github.spacer3154.westgo"
         minSdkVersion rootProject.ext.minSdkVersion
         // Fournis par le workflow de release (tag vX.Y.Z), valeurs locales par défaut.
-        versionCode((System.getenv("OUESTGO_VERSION_CODE") ?: "1") as Integer)
-        versionName(System.getenv("OUESTGO_VERSION_NAME") ?: "0.1.0-dev")
+        versionCode((System.getenv("WESTGO_VERSION_CODE") ?: "1") as Integer)
+        versionName(System.getenv("WESTGO_VERSION_NAME") ?: "0.1.0-dev")
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -25,14 +25,14 @@ android {
     }
     // Signature de release : keystore fourni par variables d'environnement (secrets GitHub).
     // Sans ces variables, seule l'APK debug peut être construite.
-    def ksPath = System.getenv("OUESTGO_KEYSTORE_FILE")
+    def ksPath = System.getenv("WESTGO_KEYSTORE_FILE")
     signingConfigs {
         if (ksPath) {
             release {
                 storeFile file(ksPath)
-                storePassword System.getenv("OUESTGO_KEYSTORE_PASSWORD")
-                keyAlias System.getenv("OUESTGO_KEY_ALIAS")
-                keyPassword System.getenv("OUESTGO_KEY_PASSWORD")
+                storePassword System.getenv("WESTGO_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("WESTGO_KEY_ALIAS")
+                keyPassword System.getenv("WESTGO_KEY_PASSWORD")
             }
         }
     }

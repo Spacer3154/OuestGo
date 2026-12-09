@@ -1,4 +1,4 @@
-# Développer OuestGo
+# Développer WestGo
 
 La PWA est servie telle quelle par GitHub Pages depuis le dossier `docs/` : pas de build, pas de dépendance npm.
 
@@ -35,7 +35,7 @@ Dès que `docs/data/networks.json` est publié, l'app l'utilise à la place du j
 
 ## Mise en ligne
 
-Settings → Pages → *Deploy from a branch* → `main` / `docs`. L'app est alors servie sur `https://<compte>.github.io/OuestGo/`.
+Settings → Pages → *Deploy from a branch* → `main` / `docs`. L'app est alors servie sur `https://<compte>.github.io/WestGo/`.
 
 À chaque modification des fichiers de la coquille, incrémentez `VERSION` dans `docs/sw.js`.
 
@@ -46,7 +46,7 @@ La même PWA est emballée en app Android avec [Capacitor](https://capacitorjs.c
 - **Publier une version** : changez `"version"` dans `package.json` (ex. `0.2.0`) et fusionnez sur `main`. Le workflow *APK Android* construit l'APK, crée le tag `v0.2.0` et la release GitHub avec l'APK.
 - **Chaque PR** qui touche l'app produit une APK de test, téléchargeable dans les artefacts du run.
 - **Signature** : sans secrets, l'APK est signée avec une clé de debug jetable (il faut désinstaller avant chaque mise à jour). Pour une signature stable, ajoutez dans *Settings → Secrets and variables → Actions* :
-  - `ANDROID_KEYSTORE_BASE64` : le keystore encodé en base64 (alias de clé `ouestgo`) ;
+  - `ANDROID_KEYSTORE_BASE64` : le keystore encodé en base64 (alias de clé `westgo`) ;
   - `ANDROID_KEYSTORE_PASSWORD` : son mot de passe (même mot de passe pour la clé).
-- **Données** : l'APK lit les horaires publiés chaque nuit sur GitHub Pages (`https://spacer3154.github.io/OuestGo/data/`), avec repli sur les données embarquées au moment du build.
+- **Données** : l'APK lit les horaires publiés chaque nuit sur GitHub Pages (`https://spacer3154.github.io/WestGo/data/`), avec repli sur les données embarquées au moment du build.
 - **En local** (Node 24, JDK 21, SDK Android) : `npm ci && npx cap sync android && cd android && ./gradlew assembleDebug`.
