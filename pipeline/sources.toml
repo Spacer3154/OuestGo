@@ -1,0 +1,41 @@
+# Sources GTFS traitées chaque nuit par pipeline/build.py
+#
+# [sources.<nom>]   : un fichier GTFS à télécharger (une seule fois par exécution).
+# [[networks]]      : un réseau publié dans docs/data/<id>/.
+#   - source        : nom de la source à utiliser.
+#   - agencies      : (optionnel) ne garder que les agences dont agency_name
+#                     contient l'un de ces textes (insensible à la casse).
+#                     Sert à découper un agrégat régional en réseaux.
+#   - enabled       : false pour désactiver un réseau sans supprimer sa config.
+#
+# Pour ajouter un réseau : ajouter (si besoin) une source, puis un bloc [[networks]].
+# Les URLs viennent de transport.data.gouv.fr (fiche "ressources" de chaque jeu).
+
+[settings]
+calendar_days = 60          # nombre de jours couverts par calendar.json
+timezone = "Europe/Paris"
+merge_radius_m = 400        # quais de même nom fusionnés en un arrêt dans ce rayon
+
+[sources.bibus]
+# https://transport.data.gouv.fr/datasets/horaires-theoriques-et-temps-reel-des-bus-et-tramways-circulant-sur-le-territoire-de-brest-metropole
+url = "https://s3.eu-west-1.amazonaws.com/files.orchestra.ratpdev.com/networks/bibus/exports/medias.zip"
+
+[sources.korrigo]
+# Agrégat régional Bretagne (24 réseaux, dont BreizhGo et Bibus)
+# https://transport.data.gouv.fr/datasets/base-de-donnees-multimodale-transports-publics-en-bretagne-korrigo-gtfs
+url = "https://www.korrigo.bzh/ftp/OPENDATA/KORRIGOBRET.gtfs.zip"
+
+[[networks]]
+id = "bibus"
+name = "Bibus"
+city = "Brest"
+region = "bretagne"
+source = "bibus"
+
+[[networks]]
+id = "breizhgo"
+name = "BreizhGo"
+city = "Bretagne"
+region = "bretagne"
+source = "korrigo"
+agencies = ["breizhgo"]
