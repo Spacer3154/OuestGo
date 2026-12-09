@@ -1,15 +1,15 @@
 <img width="1024" height="1024" alt="Logo-PNG" src="https://github.com/user-attachments/assets/1f87edbe-3e97-492b-8176-fbb94d7d94b5" />
 
 
-# 🚆🚌 OuestGo — Compagnon Mobilité Grand Ouest & Îles Anglo-Normandes
+# 🚆🚌 WestGo — Compagnon Mobilité Grand Ouest & Îles Anglo-Normandes
 
-**OuestGo** est une application de mobilité multimodale **100 % gratuite, sans serveur (Local-first) et open source**, pensée pour la fluidité au quotidien : du **Finistère (Bibus, BreizhGo, VéloZef)** jusqu'à la **Normandie (Nomad, Twisto, Néva, MOCA et Îles Anglo-Normandes)**, aux **Pays de la Loire (Aléop, Naolib, Ogalo)** et au réseau **SNCF**.
+**WestGo** est une application de mobilité multimodale **100 % gratuite, sans serveur (Local-first) et open source**, pensée pour la fluidité au quotidien : du **Finistère (Bibus, BreizhGo, VéloZef)** jusqu'à la **Normandie (Nomad, Twisto, Néva, MOCA et Îles Anglo-Normandes)**, aux **Pays de la Loire (Aléop, Naolib, Ogalo)** et au réseau **SNCF**.
 
 ---
 
 ## 🌐 Réseaux pris en charge (Plus de 60 réseaux via agrégats Open Data)
 
-Grâce aux agrégats régionaux publiés sur `transport.data.gouv.fr` (Bretagne, Normandie / Atoumod, Pays de la Loire / Destinéo) et aux flux nationaux, **OuestGo** couvre l'ensemble des réseaux suivants :
+Grâce aux agrégats régionaux publiés sur `transport.data.gouv.fr` (Bretagne, Normandie / Atoumod, Pays de la Loire / Destinéo) et aux flux nationaux, **WestGo** couvre l'ensemble des réseaux suivants :
 
 | Territoire | Catégorie | Réseaux intégrables (Ville / Zone) | Formats Open Data |
 | :--- | :--- | :--- | :--- |
@@ -34,7 +34,7 @@ Grâce aux agrégats régionaux publiés sur `transport.data.gouv.fr` (Bretagne,
 
 ---
 
-## ✨ Fonctionnalités clés d'OuestGo
+## ✨ Fonctionnalités clés d'WestGo
 
 ### ✈️ Mode Hors-Ligne & Mode Avion
 - **Consultation et calcul d'itinéraire sans réseau :** Téléchargement léger par département ou réseau dans le cache local (`IndexedDB` + Service Worker) pour consulter les fiches horaires et calculer un itinéraire même en **mode avion**, en zone blanche (Monts d'Arrée, campagne) ou en mer vers les îles Anglo-Normandes.
@@ -70,8 +70,8 @@ Grâce aux agrégats régionaux publiés sur `transport.data.gouv.fr` (Bretagne,
 - **Carnet d'adresses & Historique prédictif :** Stockage 100 % local (`IndexedDB`) avec raccourcis *Maison / Travail / Gare*, mise en cache hors-ligne automatique et export/import JSON.
 - **Contrôle Audio Universel (`MediaSession`) :** Mini-contrôleur intégré à la carte compatible avec **Spotify**, **BitChord**, **YouTube Music**, **Deezer**, **Tidal**, **Apple Music** et **Napster**, avec baisse automatique du volume à l'approche de l'arrêt de descente et raccourcis vers des playlists adaptées à la durée du trajet.
 - **Discord Rich Presence (RPC) :**
-  - *Mode Complet :* `OuestGo • Est dans un Alstom Citadis 302 • Tram A → Porte de Gouesnou`
-  - *Mode Discret :* `OuestGo • Navigue sur le réseau Bibus` (bascule automatique près du domicile).
+  - *Mode Complet :* `WestGo • Est dans un Alstom Citadis 302 • Tram A → Porte de Gouesnou`
+  - *Mode Discret :* `WestGo • Navigue sur le réseau Bibus` (bascule automatique près du domicile).
 
 ---
 
