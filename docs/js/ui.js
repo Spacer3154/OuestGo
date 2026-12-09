@@ -1,0 +1,93 @@
+// Petits utilitaires d'interface : création d'éléments, icônes SVG, pastilles de ligne.
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const PATHS = {
+  menu: 'M4 6h16M4 12h16M4 18h16',
+  back: 'M15 5l-7 7 7 7',
+  chevron: 'M9 5l7 7-7 7',
+  search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4',
+  star: 'M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.8L12 16.8l-5.2 2.8 1-5.8-4.3-4.1 5.9-.8z',
+  home: 'M4 11l8-7 8 7v9h-5v-6H9v6H4z',
+  clock: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2',
+  map: 'M9 4L3 6v14l6-2 6 2 6-2V4l-6 2zM9 4v14M15 6v14',
+  route: 'M6 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM18 9a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM6 15V9a3 3 0 0 1 3-3h3M18 9v6a3 3 0 0 1-3 3h-3',
+  locate: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v3M12 19v3M2 12h3M19 12h3',
+  swap: 'M7 4L4 7l3 3M4 7h13a3 3 0 0 1 3 3M17 20l3-3-3-3M20 17H7a3 3 0 0 1-3-3',
+  bus: 'M6 4h12a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM4 11h16M8 18v2M16 18v2M8 15h.01M16 15h.01',
+  info: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v5M12 8h.01',
+  network: 'M5 6a2 2 0 1 0 0-.01M19 6a2 2 0 1 0 0-.01M12 18a2 2 0 1 0 0-.01M6.5 7.5l4.5 9M17.5 7.5l-4.5 9M7 6h10',
+  close: 'M6 6l12 12M18 6L6 18',
+  pin: 'M12 21s-7-6.2-7-11a7 7 0 1 1 14 0c0 4.8-7 11-7 11zM12 7.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z',
+  download: 'M12 4v11M7 10l5 5 5-5M5 20h14',
+  upload: 'M12 20V9M7 14l5-5 5 5M5 4h14',
+  walk: 'M13 4a1.5 1.5 0 1 0 0-.01M10 21l2-6 3 3v3M8 12l2-4 4 1 2 3M12 15l-1-4',
+};
+
+export function icon(name, { size = 22, filled = false, cls = '' } = {}) {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', size);
+  svg.setAttribute('height', size);
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('class', `ico ${cls}`.trim());
+  const path = document.createElementNS(SVG_NS, 'path');
+  path.setAttribute('d', PATHS[name] || '');
+  path.setAttribute('fill', filled ? 'currentColor' : 'none');
+  path.setAttribute('stroke', 'currentColor');
+  path.setAttribute('stroke-width', '2');
+  path.setAttribute('stroke-linecap', 'round');
+  path.setAttribute('stroke-linejoin', 'round');
+  svg.append(path);
+  return svg;
+}
+
+// h('div.card', {onclick}, enfants…) — mini constructeur d'éléments.
+export function h(tag, props, ...children) {
+  const [name, ...classes] = tag.split('.');
+  const el = document.createElement(name || 'div');
+  if (classes.length) el.className = classes.join(' ');
+  if (props && (typeof props !== 'object' || props instanceof Node || Array.isArray(props))) {
+    children.unshift(props);
+    props = null;
+  }
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'style' && typeof v === 'object') for (const [sk, sv] of Object.entries(v)) el.style.setProperty(sk.startsWith('--') ? sk : sk.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`), sv);
+    else if (k === 'dataset') Object.assign(el.dataset, v);
+    else if (k in el && k !== 'list' && typeof v !== 'string') el[k] = v;
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of children.flat(Infinity)) {
+    if (c == null || c === false) continue;
+    el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
+  return el;
+}
+
+export function badge(route, { big = false } = {}) {
+  const el = document.createElement('span');
+  el.className = big ? 'badge badge-big' : 'badge';
+  el.textContent = route?.short_name || route?.long_name?.slice(0, 4) || '?';
+  el.style.background = route?.color || '#5b6b80';
+  el.style.color = route?.text_color || '#fff';
+  if (route?.long_name) el.title = route.long_name;
+  if (route?.type === 2 || (route?.type >= 100 && route?.type < 200)) el.classList.add('badge-rail');
+  return el;
+}
+
+// Pastilles limitées à max, puis « +n ».
+export function badges(routes, max = 5) {
+  const shown = routes.slice(0, max).map((r) => badge(r));
+  if (routes.length > max) shown.push(h('span.badge.badge-more', `+${routes.length - max}`));
+  return h('span.badges', shown);
+}
+
+export function waitLabel(waitMin, time) {
+  if (waitMin <= 0) return 'à l\'approche';
+  if (waitMin < 60) return `${waitMin} min`;
+  return time;
+}
+
+export const isMajorType = (t) => t === 2 || t === 4 || (t >= 100 && t < 200) || (t >= 1000 && t < 1300);
+export const isTramType = (t) => t === 0 || t === 1 || t === 5 || t === 6 || t === 7 || (t >= 400 && t < 1000);

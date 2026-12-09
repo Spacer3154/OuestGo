@@ -1,44 +1,685 @@
-import { loadNetworks, loadNetwork, loadCalendar, loadDepartures, stopsToGeoJSON, normalize } from './data.js';
-import { listFavorites, getFavorite, addFavorite, removeFavorite, favoriteKey, getSetting, setSetting } from './db.js';
+// WestGo : application à écrans (accueil, horaires, fiches arrêt et ligne, carte, favoris…).
+// Tous les réseaux sont fusionnés : on charge ceux autour de l'utilisateur ou de la carte.
+import { loadCalendar, loadDepartures } from './data.js';
+import {
+  nets, initNetworks, ensure, onNetworkLoaded, loadNear, loadAll, allLoaded, networksAt, networksInBounds,
+  nearbyPlaces, searchPlaces, areaName, searchStops, searchLines, placeFor, placeRoutes, distance, formatDistance,
+} from './networks.js';
+import {
+  listFavorites, getFavorite, addFavorite, addLineFavorite, removeFavorite, favoriteKey, lineFavoriteKey,
+  getSetting, setSetting, exportFavorites, importFavorites,
+} from './db.js';
 import { nextDepartures } from './schedule.js';
+import { lineData, nextPassages, estimateVehicles, vehicleCoord, hhmm } from './lines.js';
+import { checkForUpdate } from './update.js';
+import { h, icon, badge, badges, waitLabel, isMajorType, isTramType } from './ui.js';
 
+const VERSION = '0.2.0';
 const STYLE_URL = 'https://tiles.openfreemap.org/styles/liberty';
-// Style de secours si la carte n'a jamais été mise en cache et qu'on est hors-ligne :
-// fond uni, les arrêts restent affichés et cliquables.
 const FALLBACK_STYLE = {
   version: 8,
   sources: {},
   layers: [{ id: 'background', type: 'background', paint: { 'background-color': '#dfe6ee' } }],
 };
+const DEFAULT_CENTER = { lat: 48.1113, lon: -1.6800 }; // Rennes, si aucune position connue
 
 const $ = (id) => document.getElementById(id);
-const state = { network: null, calendar: null, stop: null, refreshTimer: null };
+const app = {
+  position: null, // { lat, lon, accuracy, real: bool }
+  map: null,
+  mapReady: null,
+  style: null,
+  cleanup: [], // fonctions appelées en quittant l'écran courant
+};
 
-// ---------- Utilitaires UI ----------
-function badge(route) {
-  const el = document.createElement('span');
-  el.className = 'badge';
-  el.textContent = route?.short_name || '?';
-  el.style.background = route?.color || '#5b6b80';
-  el.style.color = route?.text_color || '#fff';
-  if (route?.long_name) el.title = route.long_name;
-  return el;
+// ---------- Position ----------
+const posListeners = new Set();
+function setPosition(p) {
+  app.position = p;
+  posListeners.forEach((fn) => fn(p));
+  updateMeMarker();
 }
 
-function li(...children) {
-  const el = document.createElement('li');
-  el.append(...children);
-  return el;
+function locate({ fromUser = false } = {}) {
+  if (!('geolocation' in navigator)) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const p = { lat: pos.coords.latitude, lon: pos.coords.longitude, accuracy: pos.coords.accuracy, real: true };
+        setSetting('position', { lat: p.lat, lon: p.lon, at: Date.now() }).catch(() => {});
+        setPosition(p);
+        resolve(p);
+      },
+      (err) => {
+        if (fromUser) toast(err.code === 1 ? 'Localisation refusée : autorisez-la dans les réglages.' : 'Position introuvable pour le moment.');
+        resolve(null);
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 },
+    );
+  });
 }
 
-function span(cls, text) {
-  const el = document.createElement('span');
-  el.className = cls;
-  el.textContent = text;
-  return el;
+let watchId = null;
+function watchPosition() {
+  if (!('geolocation' in navigator) || watchId != null) return;
+  watchId = navigator.geolocation.watchPosition(
+    (pos) => {
+      const p = { lat: pos.coords.latitude, lon: pos.coords.longitude, accuracy: pos.coords.accuracy, real: true };
+      const old = app.position;
+      app.position = p;
+      updateMeMarker();
+      if (!old?.real || distance(old.lat, old.lon, p.lat, p.lon) > 80) setPosition(p);
+    },
+    () => {},
+    { enableHighAccuracy: true, maximumAge: 30000 },
+  );
+}
+
+const here = () => app.position || DEFAULT_CENTER;
+
+// ---------- Navigation ----------
+const routes = [
+  [/^$/, renderHome],
+  [/^horaires(?:\/(arrets|lignes))?$/, renderSchedules],
+  [/^arret\/([^/]+)\/([^/]+)$/, renderStop],
+  [/^ligne\/([^/]+)\/([^/]+)(?:\/(ligne|plan|vehicules))?$/, renderLine],
+  [/^reseau\/([^/]+)$/, renderNetwork],
+  [/^carte$/, renderMap],
+  [/^favoris$/, renderFavorites],
+  [/^itineraire$/, renderItinerary],
+  [/^reseaux$/, renderNetworks],
+  [/^a-propos$/, renderAbout],
+];
+
+export const go = (path, { replace = false } = {}) => {
+  const url = `#/${path}`;
+  if (replace) location.replace(url);
+  else location.hash = url;
+};
+
+function parseHash() {
+  const raw = location.hash.replace(/^#\/?/, '');
+  const [path, qs] = raw.split('?');
+  return { path: path.replace(/\/$/, ''), query: new URLSearchParams(qs || '') };
+}
+
+let renderSeq = 0;
+async function router() {
+  const { path, query } = parseHash();
+  app.cleanup.splice(0).forEach((fn) => { try { fn(); } catch (e) { console.warn(e); } });
+  parkMap();
+  closeDrawer();
+  const seq = ++renderSeq;
+  const view = $('view');
+  view.replaceChildren();
+  view.className = 'view';
+  for (const [re, fn] of routes) {
+    const m = path.match(re);
+    if (!m) continue;
+    try {
+      await fn(...m.slice(1).map((x) => (x == null ? x : decodeURIComponent(x))), query, () => seq === renderSeq);
+    } catch (e) {
+      console.error(e);
+      if (seq === renderSeq) view.replaceChildren(h('p.empty', 'Une erreur est survenue. Réessayez avec une connexion.'));
+    }
+    highlightDrawer(path);
+    return;
+  }
+  go('', { replace: true });
+}
+
+// En-tête : titre, retour ou menu, actions, onglets.
+function header({ title = '', home = false, back = false, actions = [], tabs = null, compact = false, titleNode = null }) {
+  const nav = $('nav-btn');
+  nav.replaceChildren(icon(back ? 'back' : 'menu'));
+  nav.setAttribute('aria-label', back ? 'Retour' : 'Menu');
+  nav.onclick = back ? () => (history.length > 1 ? history.back() : go('')) : openDrawer;
+  $('appbar-brand').hidden = !home;
+  const t = $('appbar-title');
+  t.replaceChildren(...(titleNode ? [titleNode] : title ? [h('h1', title)] : []));
+  t.hidden = !title && !titleNode;
+  $('appbar-actions').replaceChildren(...actions);
+  $('appbar').classList.toggle('compact', compact);
+  const tabsEl = $('tabs');
+  tabsEl.hidden = !tabs;
+  if (tabs) {
+    tabsEl.replaceChildren(...tabs.map((tb) => h('a.tab', { href: `#/${tb.path}`, class: tb.active ? 'tab active' : 'tab', 'aria-current': tb.active ? 'page' : null }, tb.label, tb.dot ? h('span.tab-dot') : null)));
+  }
+  document.documentElement.style.setProperty('--appbar-h', `${$('appbar').offsetHeight}px`);
+}
+
+function actionBtn(name, label, onclick, { filled = false, pressed = null } = {}) {
+  return h('button.icon-btn', { type: 'button', 'aria-label': label, title: label, onclick, 'aria-pressed': pressed == null ? null : String(pressed) }, icon(name, { filled }));
+}
+
+// ---------- Menu latéral ----------
+const MENU = [
+  ['', 'home', 'Accueil'],
+  ['itineraire', 'route', 'Itinéraire'],
+  ['horaires/arrets', 'clock', 'Horaires'],
+  ['carte', 'map', 'Carte'],
+  ['favoris', 'star', 'Favoris'],
+  ['reseaux', 'network', 'Réseaux'],
+  ['a-propos', 'info', 'À propos'],
+];
+
+function setupDrawer() {
+  $('drawer-list').replaceChildren(
+    ...MENU.map(([path, ic, label]) => h('li', h('a', { href: `#/${path}`, dataset: { path } }, icon(ic), h('span', label)))),
+  );
+  $('scrim').addEventListener('click', closeDrawer);
+  $('drawer').addEventListener('keydown', (e) => e.key === 'Escape' && closeDrawer());
+}
+
+function openDrawer() {
+  $('drawer').classList.add('open');
+  $('drawer').setAttribute('aria-hidden', 'false');
+  $('scrim').hidden = false;
+  $('drawer').querySelector('a')?.focus();
+}
+
+function closeDrawer() {
+  if (!$('drawer').classList.contains('open')) return false;
+  $('drawer').classList.remove('open');
+  $('drawer').setAttribute('aria-hidden', 'true');
+  $('scrim').hidden = true;
+  return true;
+}
+
+function highlightDrawer(path) {
+  const top = path.split('/')[0];
+  $('drawer-list').querySelectorAll('a').forEach((a) => {
+    const p = a.dataset.path.split('/')[0];
+    a.classList.toggle('active', p === top || (top === 'arret' && p === 'horaires') || (top === 'ligne' && p === 'horaires'));
+  });
+}
+
+// ---------- Composants ----------
+function placeHref(place) {
+  const m = place.members[0];
+  return `#/arret/${encodeURIComponent(m.net.id)}/${encodeURIComponent(m.stop.id)}`;
+}
+
+function placeRow(place, { showDist = true } = {}) {
+  const routes = placeRoutes(place).map((x) => x.route);
+  const nets = [...new Set(place.members.map((m) => m.net.name))].join(', ');
+  const city = areaName(place);
+  const sub = [showDist && place.dist != null ? formatDistance(place.dist) : null, city, nets].filter(Boolean).join(' · ');
+  return h('li', h('a.row', { href: placeHref(place) },
+    h('div.row-main', h('div.row-title', place.name), h('div.row-sub', sub)),
+    badges(routes, 4),
+    icon('chevron', { cls: 'chev' }),
+  ));
+}
+
+function lineHref(netId, routeId, extra = '') {
+  return `#/ligne/${encodeURIComponent(netId)}/${encodeURIComponent(routeId)}${extra}`;
+}
+
+function lineRow(net, route, { showNet = false } = {}) {
+  return h('li', h('a.row', { href: lineHref(net.id, route.id) },
+    badge(route),
+    h('div.row-main', h('div.row-title', route.long_name || route.short_name), showNet ? h('div.row-sub', net.name + (net.city ? ` · ${net.city}` : '')) : null),
+    icon('chevron', { cls: 'chev' }),
+  ));
+}
+
+function locationNote(onLocated) {
+  const p = app.position;
+  const text = p?.real ? 'Autour de votre position' : 'Position inconnue : résultats autour du dernier lieu connu';
+  return h('div.locnote', icon('locate', { size: 18 }), h('span', text),
+    h('button.link', { type: 'button', onclick: async () => { const r = await locate({ fromUser: true }); if (r) onLocated?.(); } }, p?.real ? 'Actualiser' : 'Me localiser'));
+}
+
+function toast(text) {
+  const b = $('info-banner');
+  b.textContent = text;
+  b.hidden = false;
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => { b.hidden = true; }, 4000);
+}
+
+function spinner(text = 'Chargement…') {
+  return h('div.loading', h('span.spin'), text);
+}
+
+// ---------- Prochains départs d'un lieu ----------
+async function placeDepartures(place, now = new Date()) {
+  const groups = new Map();
+  await Promise.all(place.members.map(async ({ net, stop }) => {
+    const [cal, deps] = await Promise.all([loadCalendar(net).catch(() => null), loadDepartures(net, stop.id).catch(() => null)]);
+    for (const d of nextDepartures(cal, deps, now, 400)) {
+      if (d.waitMin > 240) continue;
+      const key = `${net.id}|${d.routeId}|${d.headsign}`;
+      if (!groups.has(key)) groups.set(key, { net, stop, route: net.routesById.get(d.routeId), routeId: d.routeId, headsign: d.headsign, times: [] });
+      groups.get(key).times.push(d);
+    }
+  }));
+  const netOrder = new Map(place.members.map((m, i) => [m.net.id, i]));
+  return [...groups.values()].sort((a, b) =>
+    netOrder.get(a.net.id) - netOrder.get(b.net.id) ||
+    (a.net.routeOrder.get(a.routeId) ?? 1e9) - (b.net.routeOrder.get(b.routeId) ?? 1e9) ||
+    a.headsign.localeCompare(b.headsign, 'fr'));
+}
+
+// ---------- Accueil ----------
+async function renderHome(_query, alive) {
+  header({ home: true, actions: [actionBtn('map', 'Carte', () => go('carte'))] });
+  const view = $('view');
+  view.classList.add('home');
+
+  const search = h('a.fake-search', { href: '#/horaires/arrets?focus=1' }, icon('search'), h('span', 'Rechercher un arrêt, une ligne…'));
+  const tiles = h('div.tiles',
+    tile('itineraire', 'route', 'Itinéraire', 'Aller d\'un point à un autre'),
+    tile('horaires/arrets', 'clock', 'Horaires', 'Arrêts et lignes'),
+    tile('carte', 'map', 'Carte', 'Arrêts autour de moi'),
+    tile('favoris', 'star', 'Favoris', 'Mes arrêts et lignes'),
+  );
+  const favSection = h('section.section');
+  const nearSection = h('section.section', h('h2', 'À proximité'), spinner());
+  view.append(h('div.hero', h('p.hello', greeting()), search), tiles, favSection, nearSection);
+
+  renderHomeFavorites(favSection, alive);
+
+  const drawNear = async () => {
+    const p = here();
+    await loadNear(p.lon, p.lat);
+    if (!alive()) return;
+    const places = nearbyPlaces(p.lat, p.lon, { limit: 5, maxDist: 3000 });
+    nearSection.replaceChildren(
+      h('div.section-head', h('h2', 'À proximité'), h('a.link', { href: '#/horaires/arrets' }, 'Tout voir')),
+      locationNote(drawNear),
+      places.length ? h('ul.list', places.map((pl) => placeRow(pl))) : h('p.empty', 'Aucun arrêt à moins de 3 km.'),
+    );
+  };
+  drawNear();
+  posListeners.add(drawNear);
+  app.cleanup.push(() => posListeners.delete(drawNear));
+}
+
+function greeting() {
+  const hr = new Date().getHours();
+  return hr < 5 || hr >= 18 ? 'Bonsoir' : 'Bonjour';
+}
+
+function tile(path, ic, title, sub) {
+  return h('a.tile', { href: `#/${path}` }, h('span.tile-ico', icon(ic, { size: 26 })), h('strong', title), h('span.small', sub));
+}
+
+async function renderHomeFavorites(section, alive) {
+  const favs = await listFavorites();
+  if (!alive()) return;
+  if (!favs.length) {
+    section.replaceChildren(h('h2', 'Mes favoris'), h('p.empty.small', 'Ajoutez un arrêt ou une ligne en favori avec l\'étoile : ses prochains départs s\'afficheront ici.'));
+    return;
+  }
+  section.replaceChildren(h('div.section-head', h('h2', 'Mes favoris'), h('a.link', { href: '#/favoris' }, 'Gérer')));
+  const lines = favs.filter((f) => f.type === 'line');
+  const stops = favs.filter((f) => f.type !== 'line');
+  const cards = h('div.fav-cards');
+  section.append(cards);
+  if (lines.length) {
+    const chips = h('div.chips');
+    section.append(chips);
+    for (const f of lines) {
+      ensure(f.networkId).then((net) => {
+        const r = net.routesById.get(f.routeId);
+        if (r) chips.append(h('a.chip', { href: lineHref(net.id, r.id) }, badge(r), h('span', r.long_name || '')));
+      }).catch(() => {});
+    }
+  }
+  for (const f of stops.slice(0, 6)) {
+    const card = h('a.fav-card', { href: `#/arret/${encodeURIComponent(f.networkId)}/${encodeURIComponent(f.stopId)}` }, h('div.row-title', f.name), spinner(''));
+    cards.append(card);
+    (async () => {
+      await ensure(f.networkId);
+      const place = placeFor(f.networkId, f.stopId);
+      if (!place || !alive()) return card.lastChild.replaceWith(h('span.small.muted', 'Arrêt introuvable'));
+      const groups = await placeDepartures(place);
+      const next = groups.flatMap((g) => g.times.slice(0, 1).map((t) => ({ g, t }))).sort((a, b) => a.t.rel - b.t.rel).slice(0, 3);
+      card.lastChild.replaceWith(next.length
+        ? h('ul.mini-deps', next.map(({ g, t }) => h('li', badge(g.route), h('span.headsign', g.headsign), h('span.wait', waitLabel(t.waitMin, t.time)))))
+        : h('span.small.muted', 'Pas de départ prochainement'));
+    })().catch(() => {});
+  }
+}
+
+// ---------- Horaires : Arrêts / Lignes ----------
+async function renderSchedules(tab = 'arrets', query, alive) {
+  header({
+    title: 'Horaires',
+    tabs: [
+      { path: 'horaires/arrets', label: 'Arrêts', active: tab === 'arrets' },
+      { path: 'horaires/lignes', label: 'Lignes', active: tab === 'lignes' },
+    ],
+  });
+  const view = $('view');
+  if (tab === 'lignes') return renderLinesTab(view, query, alive);
+
+  const input = h('input', { type: 'search', placeholder: 'Rechercher un arrêt', autocomplete: 'off', 'aria-label': 'Rechercher un arrêt', value: sessionStorage.getItem('q-stops') || '' });
+  const results = h('div.results');
+  view.append(h('div.searchbox', input, icon('search', { cls: 'searchbox-ico' })), results,
+    h('a.fab', { href: '#/carte' }, icon('map', { size: 20 }), 'Carte'));
+
+  const showNear = async () => {
+    results.replaceChildren(h('h2.list-title', 'Arrêts à proximité'), spinner());
+    const p = here();
+    await loadNear(p.lon, p.lat);
+    if (!alive() || input.value.trim()) return;
+    const places = nearbyPlaces(p.lat, p.lon, { limit: 40, maxDist: 3000 });
+    results.replaceChildren(
+      h('h2.list-title', 'Arrêts à proximité'),
+      locationNote(showNear),
+      places.length ? h('ul.list', places.map((pl) => placeRow(pl))) : h('p.empty', 'Aucun arrêt à moins de 3 km. Utilisez la recherche.'),
+    );
+  };
+
+  let progress = null;
+  const runSearch = () => {
+    const q = input.value.trim();
+    sessionStorage.setItem('q-stops', q);
+    if (!q) return showNear();
+    const places = searchPlaces(q, { limit: 40, near: here() });
+    const status = allLoaded() ? null : h('p.small.muted', progress ? `Recherche dans ${progress[0]}/${progress[1]} réseaux…` : 'Recherche dans tous les réseaux…');
+    results.replaceChildren(
+      h('h2.list-title', 'Résultats'),
+      places.length ? h('ul.list', places.map((pl) => placeRow(pl))) : (allLoaded() ? h('p.empty', 'Aucun arrêt trouvé.') : null),
+      status,
+    );
+  };
+  let t = null;
+  const debounced = () => { clearTimeout(t); t = setTimeout(runSearch, 120); };
+  input.addEventListener('input', () => {
+    debounced();
+    if (!allLoaded()) loadAll((done, total) => { progress = [done, total]; });
+  });
+  const off = onNetworkLoaded(() => input.value.trim() && debounced());
+  app.cleanup.push(off, () => clearTimeout(t));
+  posListeners.add(showNear);
+  app.cleanup.push(() => posListeners.delete(showNear));
+
+  if (input.value.trim()) { runSearch(); loadAll((d, tot) => { progress = [d, tot]; }); } else showNear();
+  if (query.get('focus')) setTimeout(() => input.focus(), 50);
+}
+
+async function renderLinesTab(view, _query, alive) {
+  const input = h('input', { type: 'search', placeholder: 'Rechercher une ligne, un réseau', autocomplete: 'off', 'aria-label': 'Rechercher une ligne', value: sessionStorage.getItem('q-lines') || '' });
+  const results = h('div.results');
+  view.append(h('div.searchbox', input, icon('search', { cls: 'searchbox-ico' })), results);
+
+  const showNear = async () => {
+    results.replaceChildren(spinner());
+    const p = here();
+    const metas = await loadNear(p.lon, p.lat);
+    if (!alive() || input.value.trim()) return;
+    const near = metas.filter((m) => nets.loaded.has(m.id));
+    const others = nets.index.networks.filter((n) => !near.includes(n));
+    results.replaceChildren(
+      ...near.map((m) => networkSection(nets.loaded.get(m.id), true)),
+      h('h2.list-title', near.length ? 'Autres réseaux' : 'Tous les réseaux'),
+      h('ul.list', others.map((n) => h('li', h('a.row', { href: `#/reseau/${encodeURIComponent(n.id)}` },
+        h('div.row-main', h('div.row-title', n.name), h('div.row-sub', [n.city, n.counts?.routes ? `${n.counts.routes} lignes` : null].filter(Boolean).join(' · '))),
+        icon('chevron', { cls: 'chev' }))))),
+    );
+  };
+  const runSearch = () => {
+    const q = input.value.trim();
+    sessionStorage.setItem('q-lines', q);
+    if (!q) return showNear();
+    const found = searchLines(q, 80);
+    results.replaceChildren(
+      found.length ? h('ul.list', found.map(({ net, route }) => lineRow(net, route, { showNet: true }))) : (allLoaded() ? h('p.empty', 'Aucune ligne trouvée.') : null),
+      allLoaded() ? null : spinner('Recherche dans tous les réseaux…'),
+    );
+  };
+  let t = null;
+  const debounced = () => { clearTimeout(t); t = setTimeout(runSearch, 150); };
+  input.addEventListener('input', () => { debounced(); loadAll(); });
+  const off = onNetworkLoaded(() => input.value.trim() && debounced());
+  app.cleanup.push(off, () => clearTimeout(t));
+  if (input.value.trim()) { runSearch(); loadAll(); } else showNear();
+}
+
+function networkSection(net, open) {
+  const list = h('ul.list', net.routes.map((r) => lineRow(net, r)));
+  return h('details.netsec', { open },
+    h('summary', h('span.netsec-name', net.name), h('span.small.muted', `${net.city ? `${net.city} · ` : ''}${net.routes.length} lignes`)),
+    list);
+}
+
+async function renderNetwork(id, _q, alive) {
+  const meta = nets.byId.get(id);
+  header({ title: meta?.name || 'Réseau', back: true });
+  const view = $('view');
+  view.append(spinner());
+  const net = await ensure(id);
+  if (!alive()) return;
+  view.replaceChildren(
+    h('p.small.muted.pad', [net.city, net.feed_end ? `Horaires valables jusqu'au ${new Date(net.feed_end).toLocaleDateString('fr-FR')}` : null].filter(Boolean).join(' · ')),
+    h('ul.list', net.routes.map((r) => lineRow(net, r))),
+  );
+}
+
+// ---------- Fiche arrêt ----------
+async function renderStop(netId, stopId, _query, alive) {
+  header({ title: 'Arrêt', back: true });
+  const view = $('view');
+  view.append(spinner());
+  await ensure(netId);
+  // charge aussi les réseaux du secteur pour fusionner les arrêts homonymes
+  const base = nets.loaded.get(netId)?.stopsById.get(stopId);
+  if (!base) { view.replaceChildren(h('p.empty', 'Arrêt introuvable.')); return; }
+  await Promise.allSettled(networksAt(base.lon, base.lat, 0).map((m) => ensure(m.id)));
+  if (!alive()) return;
+  const place = placeFor(netId, stopId);
+
+  const key = favoriteKey(netId, stopId);
+  let isFav = !!(await getFavorite(key));
+  const favBtn = actionBtn('star', 'Favori', null, { filled: isFav, pressed: isFav });
+  favBtn.onclick = async () => {
+    if (isFav) await removeFavorite(key);
+    else await addFavorite({ networkId: netId, stop: base });
+    isFav = !isFav;
+    favBtn.replaceChildren(icon('star', { filled: isFav }));
+    favBtn.setAttribute('aria-pressed', String(isFav));
+    toast(isFav ? 'Ajouté aux favoris' : 'Retiré des favoris');
+  };
+  header({
+    titleNode: h('div', h('h1', `Arrêt ${place.name}`), h('div.appbar-sub', place.members.map((m) => m.net.name).join(' · '))),
+    back: true,
+    actions: [favBtn],
+  });
+
+  const dist = app.position?.real ? distance(app.position.lat, app.position.lon, place.lat, place.lon) : null;
+  const actions = h('div.actions-row',
+    h('a.btn', { href: `#/itineraire?vers=${encodeURIComponent(`${netId}:${stopId}`)}` }, icon('route', { size: 18 }), 'Y aller'),
+    h('a.btn.btn-ghost', { href: `#/carte?arret=${encodeURIComponent(`${netId}:${stopId}`)}` }, icon('pin', { size: 18 }), 'Sur la carte'),
+    dist != null ? h('span.small.muted', `à ${formatDistance(dist)}`) : null,
+  );
+  const list = h('ul.list.deps');
+  const note = h('p.small.muted.pad', 'Horaires théoriques');
+  view.replaceChildren(actions, h('h2.list-title', 'Sélectionner une ligne'), list, note);
+
+  const open = new Set();
+  const draw = async () => {
+    const groups = await placeDepartures(place);
+    if (!alive()) return;
+    if (!groups.length) {
+      list.replaceChildren(h('li.empty', 'Aucun départ dans les 4 prochaines heures.'));
+      const routes = placeRoutes(place);
+      if (routes.length) list.append(...routes.map(({ net, route }) => lineRow(net, route)));
+      return;
+    }
+    list.replaceChildren(...groups.map((g) => {
+      const k = `${g.net.id}|${g.routeId}|${g.headsign}`;
+      const [first, second] = g.times;
+      const row = h('li.dep' + (open.has(k) ? '.open' : ''),
+        h('button.row', { type: 'button', 'aria-expanded': String(open.has(k)), onclick: () => { open.has(k) ? open.delete(k) : open.add(k); draw(); } },
+          badge(g.route),
+          h('div.row-main', h('div.row-title', '→ ', g.headsign), second ? h('div.row-sub', `puis ${waitLabel(second.waitMin, second.time)}`) : null),
+          h('span.wait', { class: first.waitMin < 60 ? 'wait soon' : 'wait' }, waitLabel(first.waitMin, first.time)),
+          icon('chevron', { cls: 'chev' }),
+        ),
+        open.has(k) ? h('div.dep-more',
+          h('div.times', g.times.slice(0, 12).map((t) => h('span.time', t.time))),
+          h('a.link', { href: lineHref(g.net.id, g.routeId, `?arret=${encodeURIComponent(g.stop.id)}&dir=${encodeURIComponent(g.headsign)}`) }, 'Voir la ligne et les véhicules →'),
+        ) : null,
+      );
+      return row;
+    }));
+  };
+  await draw();
+  const timer = setInterval(draw, 30_000);
+  app.cleanup.push(() => clearInterval(timer));
+}
+
+// ---------- Fiche ligne ----------
+async function renderLine(netId, routeId, tab = 'ligne', query, alive) {
+  header({ title: 'Ligne', back: true });
+  const view = $('view');
+  view.append(spinner());
+  const net = await ensure(netId);
+  const route = net.routesById.get(routeId);
+  if (!route) { view.replaceChildren(h('p.empty', 'Ligne introuvable.')); return; }
+  const data = await lineData(net, routeId);
+  if (!alive()) return;
+
+  const key = lineFavoriteKey(netId, routeId);
+  let isFav = !!(await getFavorite(key));
+  const favBtn = actionBtn('star', 'Favori', null, { filled: isFav, pressed: isFav });
+  favBtn.onclick = async () => {
+    if (isFav) await removeFavorite(key);
+    else await addLineFavorite({ networkId: netId, route });
+    isFav = !isFav;
+    favBtn.replaceChildren(icon('star', { filled: isFav }));
+    toast(isFav ? 'Ligne ajoutée aux favoris' : 'Ligne retirée des favoris');
+  };
+  const qs = query.toString() ? `?${query}` : '';
+  const base = `ligne/${encodeURIComponent(netId)}/${encodeURIComponent(routeId)}`;
+  header({
+    titleNode: h('div.line-title', badge(route, { big: true }), h('div', h('h1', route.long_name || `Ligne ${route.short_name}`), h('div.appbar-sub', net.name))),
+    back: true,
+    actions: [favBtn],
+    tabs: [
+      { path: `${base}${qs}`, label: 'Ligne', active: tab === 'ligne' },
+      { path: `${base}/plan${qs}`, label: 'Plan', active: tab === 'plan' },
+      { path: `${base}/vehicules${qs}`, label: 'Véhicules', active: tab === 'vehicules', dot: !!data.tt },
+    ],
+  });
+
+  if (!data.directions.length) { view.replaceChildren(h('p.empty', 'Aucun arrêt connu pour cette ligne.')); return; }
+  // direction : celle demandée (?dir=headsign), sinon la mémorisée, sinon la principale
+  const wanted = query.get('dir') || sessionStorage.getItem(`dir:${netId}:${routeId}`);
+  let di = Math.max(0, data.directions.findIndex((d) => d.headsign === wanted));
+  const highlight = query.get('arret');
+
+  const dirBar = h('div.dirbar');
+  const body = h('div.line-body');
+  view.replaceChildren(dirBar, body);
+  view.classList.toggle('with-map', tab === 'plan');
+
+  const drawDir = () => {
+    const d = data.directions[di];
+    const select = data.directions.length > 2
+      ? h('select.dir-select', { 'aria-label': 'Direction', onchange: (e) => { di = +e.target.value; changed(); } },
+        data.directions.map((x, i) => h('option', { value: i, selected: i === di }, x.headsign)))
+      : null;
+    dirBar.replaceChildren(
+      badge(route),
+      h('div.dir-main', h('div.small.muted', 'Direction'), select || h('div.dir-name', '→ ', d.headsign)),
+      data.directions.length > 1 ? actionBtn('swap', 'Changer de direction', () => { di = (di + 1) % data.directions.length; changed(); }) : null,
+    );
+  };
+  const changed = () => {
+    sessionStorage.setItem(`dir:${netId}:${routeId}`, data.directions[di].headsign);
+    drawDir();
+    drawBody();
+  };
+
+  let timer = null;
+  const drawBody = () => {
+    clearInterval(timer);
+    const d = data.directions[di];
+    if (tab === 'plan') {
+      drawLineMap(body, net, route, d, data);
+      timer = setInterval(() => drawLineMap(body, net, route, d, data, { refresh: true }), 20_000);
+    } else {
+      const draw = () => drawStopsList(body, net, route, d, data, { vehicles: tab === 'vehicules', highlight });
+      draw();
+      timer = setInterval(draw, 20_000);
+    }
+  };
+  app.cleanup.push(() => clearInterval(timer));
+  drawDir();
+  drawBody();
+  if (highlight && tab !== 'plan') body.querySelector('.stop.hl')?.scrollIntoView({ block: 'center' });
+}
+
+function drawStopsList(body, net, route, d, data, { vehicles = false, highlight = null }) {
+  const now = new Date();
+  const nowMin = now.getHours() * 60 + now.getMinutes();
+  const passages = data.tt ? nextPassages(data.tt, d, now) : [];
+  const vs = vehicles && data.tt ? estimateVehicles(data.tt, d, now) : [];
+  const color = route.color || '#2ec4b6';
+  const items = [];
+  if (vehicles) {
+    items.push(h('li.vnote', icon('info', { size: 18 }), h('span', data.tt
+      ? `${vs.length} véhicule${vs.length > 1 ? 's' : ''} en circulation dans cette direction. Positions estimées d'après les horaires théoriques (pas de temps réel pour ce réseau).`
+      : 'Les courses de cette ligne ne sont pas encore disponibles : impossible d\'estimer la position des véhicules.')));
+  } else if (data.estimated) {
+    items.push(h('li.vnote', icon('info', { size: 18 }), h('span', 'Ordre des arrêts approximatif (données de courses indisponibles).')));
+  }
+  d.stops.forEach((s, i) => {
+    const at = vs.filter((v) => v.at === i && !v.between);
+    const after = vs.filter((v) => v.at === i && v.between);
+    const others = (s.routes || []).filter((r) => r !== route.id).map((r) => net.routesById.get(r)).filter(Boolean);
+    const p = passages[i];
+    const pass = p != null ? waitLabel(p - nowMin, hhmm(p)) : '';
+    const cls = ['stop', i === 0 ? 'first' : '', i === d.stops.length - 1 ? 'last' : '', s.id === highlight ? 'hl' : '', at.length ? 'has-veh' : ''].filter(Boolean).join('.');
+    items.push(h(`li.${cls}`, { style: { '--lc': color } },
+      h('a.row', { href: `#/arret/${encodeURIComponent(net.id)}/${encodeURIComponent(s.id)}` },
+        h('span.rail', h('span.dot')),
+        h('div.row-main', h('div.row-title', s.name), others.length ? badges(others, 6) : null,
+          at.length ? h('div.veh-tag', icon('bus', { size: 16 }), at.length > 1 ? `${at.length} véhicules à l'arrêt` : 'Véhicule à l\'arrêt') : null),
+        vehicles ? null : h('span.wait', pass),
+        icon('chevron', { cls: 'chev' }),
+      )));
+    if (after.length && i < d.stops.length - 1) {
+      items.push(h('li.veh-between', { style: { '--lc': color } }, h('span.rail', h('span.veh-ico', icon('bus', { size: 16 }))),
+        h('span', after.map((v) => `Entre ${s.name} et ${d.stops[v.next]?.name} · arrivée ${waitLabel(Math.round(v.arrive - nowMin), hhmm(v.arrive))}`).join(' ; '))));
+    }
+  });
+  body.replaceChildren(h('ul.list.stops', items));
 }
 
 // ---------- Carte ----------
+async function ensureMap() {
+  if (app.mapReady) return app.mapReady;
+  app.mapReady = (async () => {
+    const style = await loadStyle();
+    app.style = style;
+    const p = here();
+    const map = new maplibregl.Map({
+      container: 'map',
+      style,
+      center: [p.lon, p.lat],
+      zoom: app.position?.real ? 15 : 12,
+      maxBounds: [[-7.5, 45.5], [1.5, 50.5]],
+      attributionControl: { compact: true },
+    });
+    app.map = map;
+    window.westgo = { map, app, nets };
+    map.addControl(new maplibregl.NavigationControl({ showCompass: true }), 'bottom-right');
+    await new Promise((r) => map.once('load', r));
+    addMapLayers(map, style);
+    refreshStopsSource();
+    onNetworkLoaded(() => refreshStopsSource());
+    map.on('moveend', () => loadInView());
+    return map;
+  })();
+  return app.mapReady;
+}
+
 async function loadStyle() {
   try {
     const res = await fetch(STYLE_URL);
@@ -49,237 +690,366 @@ async function loadStyle() {
   }
 }
 
-function addStopLayers(map, network, style) {
-  map.addSource('stops', { type: 'geojson', data: stopsToGeoJSON(network) });
-  // Halo autour de l'arrêt sélectionné (sous les points).
+function addMapLayers(map, style) {
+  const empty = { type: 'FeatureCollection', features: [] };
+  map.addSource('stops', { type: 'geojson', data: empty });
+  map.addSource('line', { type: 'geojson', data: empty });
+  map.addSource('line-stops', { type: 'geojson', data: empty });
+  map.addSource('vehicles', { type: 'geojson', data: empty });
+  map.addSource('me', { type: 'geojson', data: empty });
+
+  // Arrêts : gares et ports visibles de loin, tram/métro à partir du zoom 12, bus à partir du zoom 14.
   map.addLayer({
-    id: 'stop-selected',
-    type: 'circle',
-    source: 'stops',
-    filter: ['==', ['get', 'id'], ''],
+    id: 'stops', type: 'circle', source: 'stops',
+    filter: ['any', ['==', ['get', 'kind'], 'major'], ['all', ['==', ['get', 'kind'], 'tram'], ['>=', ['zoom'], 12]], ['>=', ['zoom'], 14]],
     paint: {
-      'circle-radius': ['interpolate', ['linear'], ['zoom'], 11, 10, 16, 18],
-      'circle-color': '#f5a524',
-      'circle-opacity': 0.45,
-    },
-  });
-  map.addLayer({
-    id: 'stops',
-    type: 'circle',
-    source: 'stops',
-    paint: {
-      'circle-radius': ['interpolate', ['linear'], ['zoom'], 11, 4, 16, 9],
+      'circle-radius': ['interpolate', ['linear'], ['zoom'], 8, ['case', ['==', ['get', 'kind'], 'major'], 4, 3], 16, ['case', ['==', ['get', 'kind'], 'major'], 10, 8]],
       'circle-color': ['get', 'color'],
       'circle-stroke-color': '#ffffff',
-      'circle-stroke-width': 2,
+      'circle-stroke-width': ['case', ['==', ['get', 'kind'], 'major'], 2.5, 1.5],
     },
   });
-  // Les étiquettes demandent des polices (glyphs) : seulement avec le style complet.
+  map.addLayer({
+    id: 'stop-selected', type: 'circle', source: 'stops', filter: ['==', ['get', 'key'], ''],
+    paint: { 'circle-radius': 16, 'circle-color': '#f5a524', 'circle-opacity': 0.45 },
+  }, 'stops');
+  map.addLayer({ id: 'line-casing', type: 'line', source: 'line', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': '#ffffff', 'line-width': 9 } });
+  map.addLayer({ id: 'line', type: 'line', source: 'line', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': ['get', 'color'], 'line-width': 5 } });
+  map.addLayer({
+    id: 'line-stops', type: 'circle', source: 'line-stops',
+    paint: { 'circle-radius': ['case', ['get', 'end'], 7, 5], 'circle-color': '#ffffff', 'circle-stroke-color': ['get', 'color'], 'circle-stroke-width': 3 },
+  });
+  map.addLayer({
+    id: 'vehicles-halo', type: 'circle', source: 'vehicles',
+    paint: { 'circle-radius': 17, 'circle-color': ['get', 'color'], 'circle-opacity': 0.25 },
+  });
+  map.addLayer({
+    id: 'vehicles', type: 'circle', source: 'vehicles',
+    paint: { 'circle-radius': 10, 'circle-color': ['get', 'color'], 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 3 },
+  });
+  map.addLayer({
+    id: 'me-accuracy', type: 'circle', source: 'me',
+    paint: {
+      'circle-radius': ['interpolate', ['exponential', 2], ['zoom'], 10, ['/', ['get', 'acc'], 150], 20, ['*', ['get', 'acc'], 6.8]],
+      'circle-color': '#1a73e8', 'circle-opacity': 0.12,
+    },
+  });
+  map.addLayer({
+    id: 'me', type: 'circle', source: 'me',
+    paint: { 'circle-radius': 8, 'circle-color': '#1a73e8', 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 3 },
+  });
   if (style.glyphs) {
     map.addLayer({
-      id: 'stops-label',
-      type: 'symbol',
-      source: 'stops',
-      minzoom: 13,
-      layout: {
-        'text-field': ['get', 'name'],
-        'text-font': ['Noto Sans Regular'],
-        'text-size': 12,
-        'text-offset': [0, 1.2],
-        'text-anchor': 'top',
-        'text-optional': true,
-      },
+      id: 'stops-label', type: 'symbol', source: 'stops',
+      filter: ['any', ['==', ['get', 'kind'], 'major'], ['>=', ['zoom'], 15]],
+      minzoom: 11,
+      layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Regular'], 'text-size': 12, 'text-offset': [0, 1.1], 'text-anchor': 'top', 'text-optional': true },
+      paint: { 'text-color': '#0b1526', 'text-halo-color': '#ffffff', 'text-halo-width': 1.5 },
+    }, 'line-casing');
+    map.addLayer({
+      id: 'line-stops-label', type: 'symbol', source: 'line-stops', minzoom: 12,
+      layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Regular'], 'text-size': 12, 'text-offset': [0.9, 0], 'text-anchor': 'left', 'text-optional': true },
       paint: { 'text-color': '#0b1526', 'text-halo-color': '#ffffff', 'text-halo-width': 1.5 },
     });
   }
   map.on('click', 'stops', (e) => {
-    const id = e.features?.[0]?.properties?.id;
-    const stop = network.stops.find((s) => s.id === id);
-    if (stop) openStop(stop);
+    const f = e.features?.[0];
+    if (f) onMapStop(f.properties.net, f.properties.id);
   });
-  map.on('mouseenter', 'stops', () => { map.getCanvas().style.cursor = 'pointer'; });
-  map.on('mouseleave', 'stops', () => { map.getCanvas().style.cursor = ''; });
-}
-
-// ---------- Fiche arrêt ----------
-async function openStop(stop, { fly = false } = {}) {
-  const net = state.network;
-  state.stop = stop;
-  $('stop-name').textContent = stop.name;
-  $('stop-routes').replaceChildren(...(stop.routes || []).map((id) => badge(net.routesById.get(id))));
-  $('sheet').hidden = false;
-  setSelected(stop.id);
-  if (fly) {
-    // Décale le centre pour que l'arrêt ne soit pas caché par la fiche (mobile).
-    // La fiche occupe au plus 55 % de la hauteur : on remonte l'arrêt d'environ un quart d'écran.
-    const dy = window.innerWidth < 720 ? -window.innerHeight * 0.25 : 0;
-    map.easeTo({ center: [stop.lon, stop.lat], zoom: Math.max(map.getZoom(), 15), offset: [0, dy] });
+  map.on('click', 'line-stops', (e) => {
+    const f = e.features?.[0];
+    if (f) go(`arret/${encodeURIComponent(f.properties.net)}/${encodeURIComponent(f.properties.id)}`);
+  });
+  for (const l of ['stops', 'line-stops']) {
+    map.on('mouseenter', l, () => { map.getCanvas().style.cursor = 'pointer'; });
+    map.on('mouseleave', l, () => { map.getCanvas().style.cursor = ''; });
   }
-
-  const fav = await getFavorite(favoriteKey(net.id, stop.id));
-  setFavButton(!!fav);
-  renderDepartures();
-  clearInterval(state.refreshTimer);
-  state.refreshTimer = setInterval(renderDepartures, 30_000);
+  updateMeMarker();
 }
 
-function setSelected(id) {
-  if (map?.getLayer('stop-selected')) map.setFilter('stop-selected', ['==', ['get', 'id'], id || '']);
+function stopKind(net, stop) {
+  const types = (stop.routes || []).map((r) => net.routesById.get(r)?.type ?? 3);
+  if (types.some(isMajorType)) return 'major';
+  if (types.some(isTramType)) return 'tram';
+  return 'bus';
 }
 
-function closeSheet() {
-  $('sheet').hidden = true;
-  setSelected(null);
-  state.stop = null;
-  clearInterval(state.refreshTimer);
+let stopsRefresh = null;
+function refreshStopsSource() {
+  clearTimeout(stopsRefresh);
+  stopsRefresh = setTimeout(() => {
+    const src = app.map?.getSource('stops');
+    if (!src) return;
+    const features = [];
+    for (const net of nets.loaded.values()) {
+      for (const s of net.stops) {
+        if (s.kind == null) s.kind = stopKind(net, s);
+        const first = net.routesById.get(s.routes?.[0]);
+        features.push({
+          type: 'Feature',
+          geometry: { type: 'Point', coordinates: [s.lon, s.lat] },
+          properties: { id: s.id, net: net.id, key: `${net.id}:${s.id}`, name: s.name, kind: s.kind, color: first?.color || '#2ec4b6' },
+        });
+      }
+    }
+    src.setData({ type: 'FeatureCollection', features });
+  }, 100);
 }
 
-function setFavButton(on) {
-  const b = $('stop-fav');
-  b.textContent = on ? '★' : '☆';
-  b.setAttribute('aria-pressed', String(on));
-  b.setAttribute('aria-label', on ? 'Retirer des favoris' : 'Ajouter aux favoris');
+function updateMeMarker() {
+  const src = app.map?.getSource('me');
+  if (!src) return;
+  const p = app.position;
+  src.setData({
+    type: 'FeatureCollection',
+    features: p?.real ? [{ type: 'Feature', geometry: { type: 'Point', coordinates: [p.lon, p.lat] }, properties: { acc: Math.min(p.accuracy || 30, 2000) } }] : [],
+  });
 }
 
-async function renderDepartures() {
-  const { network: net, stop } = state;
-  const list = $('departures');
-  if (!stop) return;
-  let deps = null;
-  try {
-    deps = await loadDepartures(net, stop.id);
-  } catch {
-    // pas de fichier pour cet arrêt, ou hors-ligne sans cache
+function loadInView() {
+  const map = app.map;
+  if (!map || map.getZoom() < 11) return;
+  const b = map.getBounds();
+  const metas = networksInBounds([b.getWest(), b.getSouth(), b.getEast(), b.getNorth()]).filter((m) => !nets.loaded.has(m.id));
+  metas.slice(0, 8).forEach((m) => ensure(m.id).catch(() => {}));
+}
+
+function showMapIn(container) {
+  const el = $('map');
+  container.append(el);
+  app.map?.resize();
+}
+
+function parkMap() {
+  const el = $('map');
+  if (el.parentElement !== $('map-park')) $('map-park').append(el);
+  const map = app.map;
+  if (map?.getSource('line')) {
+    const empty = { type: 'FeatureCollection', features: [] };
+    for (const s of ['line', 'line-stops', 'vehicles']) map.getSource(s).setData(empty);
+    map.setFilter('stop-selected', ['==', ['get', 'key'], '']);
+    map.setLayoutProperty('stops', 'visibility', 'visible');
+    if (map.getLayer('stops-label')) map.setLayoutProperty('stops-label', 'visibility', 'visible');
   }
-  if (state.stop !== stop) return; // l'utilisateur a changé d'arrêt entre-temps
-  const next = nextDepartures(state.calendar, deps);
-  if (!next.length) {
-    list.replaceChildren(li(span('muted', deps ? 'Aucun départ prévu prochainement.' : 'Horaires indisponibles pour cet arrêt.')));
-    return;
+}
+
+async function renderMap(query, alive) {
+  const locBtn = actionBtn('locate', 'Ma position', async () => {
+    const p = (await locate({ fromUser: true })) || (app.position?.real ? app.position : null);
+    if (p) app.map?.easeTo({ center: [p.lon, p.lat], zoom: Math.max(app.map.getZoom(), 15) });
+  });
+  header({ title: 'Carte', compact: true, actions: [locBtn, actionBtn('search', 'Rechercher', () => go('horaires/arrets?focus=1'))] });
+  const view = $('view');
+  view.classList.add('with-map');
+  const holder = h('div.map-holder');
+  const card = h('div.map-card', { hidden: true });
+  view.append(holder, card);
+  showMapIn(holder);
+  const map = await ensureMap();
+  if (!alive()) return;
+  map.resize();
+
+  const target = query.get('arret');
+  if (target) {
+    const [n, s] = target.split(':');
+    const net = await ensure(n).catch(() => null);
+    const stop = net?.stopsById.get(s);
+    if (stop) {
+      map.jumpTo({ center: [stop.lon, stop.lat], zoom: 16 });
+      onMapStop(n, s);
+    }
+  } else if (!app.mapCentered) {
+    // Premier affichage : centré sur la position de l'utilisateur
+    app.mapCentered = true;
+    const p = app.position?.real ? app.position : await Promise.race([locate(), new Promise((r) => setTimeout(() => r(null), 6000))]);
+    if (p && alive()) map.jumpTo({ center: [p.lon, p.lat], zoom: 15 });
   }
-  list.replaceChildren(
-    ...next.map((d) =>
-      li(
-        badge(net.routesById.get(d.routeId)),
-        span('headsign', d.headsign),
-        span('time', d.time),
-        span('wait', d.waitMin <= 0 ? 'à quai' : d.waitMin < 60 ? `${d.waitMin} min` : ''),
-      ),
-    ),
+  const p = here();
+  loadNear(p.lon, p.lat);
+  loadInView();
+}
+
+function onMapStop(netId, stopId) {
+  const place = placeFor(netId, stopId);
+  const card = document.querySelector('.map-card');
+  if (!place || !card) return go(`arret/${encodeURIComponent(netId)}/${encodeURIComponent(stopId)}`);
+  app.map.setFilter('stop-selected', ['in', ['get', 'key'], ['literal', place.members.map((m) => `${m.net.id}:${m.stop.id}`)]]);
+  card.hidden = false;
+  card.replaceChildren(
+    h('div.map-card-head', h('div', h('div.row-title', place.name), h('div.row-sub', place.members.map((m) => m.net.name).join(' · '))),
+      actionBtn('close', 'Fermer', () => { card.hidden = true; app.map.setFilter('stop-selected', ['==', ['get', 'key'], '']); })),
+    badges(placeRoutes(place).map((x) => x.route), 10),
+    h('div.actions-row', h('a.btn', { href: placeHref(place) }, icon('clock', { size: 18 }), 'Horaires'),
+      h('a.btn.btn-ghost', { href: `#/itineraire?vers=${encodeURIComponent(`${netId}:${stopId}`)}` }, icon('route', { size: 18 }), 'Y aller')),
   );
+}
+
+async function drawLineMap(body, net, route, d, data, { refresh = false } = {}) {
+  if (!refresh) {
+    const holder = h('div.map-holder');
+    body.replaceChildren(holder, h('p.map-foot.small', data.tt ? 'Véhicules : positions estimées d\'après les horaires théoriques' : 'Tracé approximatif'));
+    showMapIn(holder);
+  }
+  const map = await ensureMap();
+  map.resize();
+  const color = route.color || '#2ec4b6';
+  map.getSource('line').setData({ type: 'Feature', geometry: { type: 'LineString', coordinates: d.coords }, properties: { color } });
+  map.getSource('line-stops').setData({
+    type: 'FeatureCollection',
+    features: d.stops.map((s, i) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [s.lon, s.lat] }, properties: { id: s.id, net: net.id, name: s.name, color, end: i === 0 || i === d.stops.length - 1 } })),
+  });
+  const vs = data.tt ? estimateVehicles(data.tt, d) : [];
+  map.getSource('vehicles').setData({
+    type: 'FeatureCollection',
+    features: vs.map((v) => vehicleCoord(d, v)).filter(Boolean).map((c) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: c }, properties: { color } })),
+  });
+  map.setLayoutProperty('stops', 'visibility', 'none');
+  if (map.getLayer('stops-label')) map.setLayoutProperty('stops-label', 'visibility', 'none');
+  if (!refresh) {
+    const lons = d.coords.map((c) => c[0]);
+    const lats = d.coords.map((c) => c[1]);
+    map.fitBounds([[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]], { padding: 40, duration: 0, maxZoom: 16 });
+  }
 }
 
 // ---------- Favoris ----------
-async function toggleFavorite() {
-  const { network: net, stop } = state;
-  if (!stop) return;
-  const key = favoriteKey(net.id, stop.id);
-  if (await getFavorite(key)) {
-    await removeFavorite(key);
-    setFavButton(false);
-  } else {
-    await addFavorite({ networkId: net.id, stop });
-    setFavButton(true);
-  }
-  renderFavorites();
-}
-
-async function renderFavorites() {
+async function renderFavorites(_query, alive) {
+  header({ title: 'Mes favoris' });
+  const view = $('view');
   const favs = await listFavorites();
-  $('fav-empty').hidden = favs.length > 0;
-  $('fav-list').replaceChildren(
-    ...favs.map((f) => {
-      const stop = state.network?.id === f.networkId && state.network.stops.find((s) => s.id === f.stopId);
-      const item = li(span('name', f.name), ...(stop ? (stop.routes || []).map((id) => badge(state.network.routesById.get(id))) : []));
-      item.tabIndex = 0;
-      const go = () => {
-        $('favorites').hidden = true;
-        $('fav-toggle').setAttribute('aria-expanded', 'false');
-        if (stop) openStop(stop, { fly: true });
-        else if (f.networkId && f.networkId !== state.network?.id) switchNetwork(f.networkId);
-        else map.easeTo({ center: [f.lon, f.lat], zoom: 15 });
-      };
-      item.addEventListener('click', go);
-      item.addEventListener('keydown', (e) => e.key === 'Enter' && go());
-      return item;
-    }),
+  if (!alive()) return;
+  const stops = favs.filter((f) => f.type !== 'line');
+  const lines = favs.filter((f) => f.type === 'line');
+  const stopList = h('ul.list');
+  const lineList = h('ul.list');
+  const remove = (f, li) => h('button.icon-btn', { type: 'button', 'aria-label': `Retirer ${f.name}`, onclick: async (e) => { e.preventDefault(); await removeFavorite(f.key); li.remove(); } }, icon('close', { size: 18 }));
+  for (const f of stops) {
+    const li = h('li');
+    li.append(h('div.row', h('a.row-main', { href: `#/arret/${encodeURIComponent(f.networkId)}/${encodeURIComponent(f.stopId)}` }, h('div.row-title', f.name), h('div.row-sub', nets.byId.get(f.networkId)?.name || '')), remove(f, li)));
+    stopList.append(li);
+  }
+  for (const f of lines) {
+    const li = h('li');
+    const b = h('span.badge', f.name);
+    li.append(h('div.row', b, h('a.row-main', { href: lineHref(f.networkId, f.routeId) }, h('div.row-title', f.name), h('div.row-sub', nets.byId.get(f.networkId)?.name || '')), remove(f, li)));
+    lineList.append(li);
+    ensure(f.networkId).then((net) => {
+      const r = net.routesById.get(f.routeId);
+      if (r) { b.replaceWith(badge(r)); li.querySelector('.row-title').textContent = r.long_name || r.short_name; }
+    }).catch(() => {});
+  }
+  const file = h('input', { type: 'file', accept: 'application/json,.json', hidden: true });
+  file.addEventListener('change', async () => {
+    try {
+      const n = await importFavorites(await file.files[0].text());
+      toast(`${n} favori(s) importé(s)`);
+      router();
+    } catch (e) { toast(`Import impossible : ${e.message}`); }
+  });
+  view.append(
+    h('h2.list-title', 'Arrêts'), stops.length ? stopList : h('p.empty.small', 'Aucun arrêt favori. Touchez l\'étoile d\'une fiche arrêt.'),
+    h('h2.list-title', 'Lignes'), lines.length ? lineList : h('p.empty.small', 'Aucune ligne favorite. Touchez l\'étoile d\'une fiche ligne.'),
+    h('div.actions-row.pad',
+      h('button.btn.btn-ghost', { type: 'button', onclick: async () => {
+        const blob = new Blob([await exportFavorites()], { type: 'application/json' });
+        const a = h('a', { href: URL.createObjectURL(blob), download: 'westgo-favoris.json' });
+        a.click();
+      } }, icon('download', { size: 18 }), 'Exporter'),
+      h('button.btn.btn-ghost', { type: 'button', onclick: () => file.click() }, icon('upload', { size: 18 }), 'Importer'),
+      file),
   );
 }
 
-// ---------- Réseaux ----------
-async function switchNetwork(id) {
-  await setSetting('network', id);
-  location.reload();
-}
-
-function setupNetworkPicker(index, current) {
-  const select = $('network');
-  const nets = [...index.networks].sort((a, b) => (a.city || a.name).localeCompare(b.city || b.name, 'fr'));
-  if (nets.length < 2) return;
-  select.replaceChildren(
-    ...nets.map((n) => {
-      const o = document.createElement('option');
-      o.value = n.id;
-      o.textContent = n.city && n.city !== n.name ? `${n.name} (${n.city})` : n.name;
-      o.selected = n.id === current.id;
-      return o;
-    }),
-  );
-  select.hidden = false;
-  select.addEventListener('change', () => switchNetwork(select.value));
-}
-
-// ---------- Recherche ----------
-function setupSearch() {
-  const input = $('search');
-  const results = $('search-results');
-  let matches = [];
-  let active = -1;
-
-  const pick = (stop) => {
-    results.hidden = true;
-    input.value = '';
-    input.blur();
-    openStop(stop, { fly: true });
+// ---------- Itinéraire (module fourni séparément) ----------
+async function renderItinerary(query, alive) {
+  header({ title: 'Itinéraire' });
+  const view = $('view');
+  view.classList.add('itin');
+  const container = h('div.itin-host');
+  view.append(container);
+  let mod = null;
+  try {
+    mod = await import('./itinerary.js');
+  } catch {
+    container.append(h('div.empty-state', icon('route', { size: 48 }), h('h2', 'Bientôt disponible'), h('p', 'Le calcul d\'itinéraire arrive dans une prochaine version.')));
+    return;
+  }
+  if (!alive()) return;
+  const ref = async (v) => {
+    if (!v) return null;
+    const [n, s] = v.split(':');
+    const net = await ensure(n).catch(() => null);
+    const stop = net?.stopsById.get(s);
+    return stop ? { net: nets.byId.get(n), stop } : null;
   };
-
-  const highlight = () => {
-    [...results.children].forEach((el, i) => el.setAttribute('aria-selected', String(i === active)));
+  const p = app.position?.real ? { lat: app.position.lat, lon: app.position.lon } : null;
+  if (p) loadNear(p.lon, p.lat);
+  loadAll();
+  const ctx = {
+    nets: { searchStops, index: nets.index, ensure, loaded: nets.loaded, byId: nets.byId, loadAll },
+    get map() { return app.map; },
+    ensureMap,
+    showMap: async () => {
+      // affiche la carte au-dessus de l'itinéraire (le module y a dessiné ses couches itin-*)
+      const holder = h('div.map-holder.itin-map');
+      container.prepend(holder);
+      showMapIn(holder);
+      await ensureMap();
+      app.map.resize();
+      return app.map;
+    },
+    position: p,
+    close: () => (history.length > 1 ? history.back() : go('')),
+    openStop: (net, stop) => go(`arret/${encodeURIComponent(net.id)}/${encodeURIComponent(stop.id)}`),
+    from: await ref(query.get('depuis')),
+    to: await ref(query.get('vers')),
   };
-
-  input.addEventListener('input', () => {
-    const q = normalize(input.value.trim());
-    if (!q || !state.network) { results.hidden = true; return; }
-    // Classement : nom exact, puis début de nom, puis nom le plus court.
-    const rank = (n) => (n === q ? 0 : n.startsWith(q) ? 1 : 2);
-    matches = state.network.stops
-      .map((s) => ({ s, n: normalize(s.name) }))
-      .filter(({ n }) => n.includes(q))
-      .sort((a, b) => rank(a.n) - rank(b.n) || a.n.length - b.n.length)
-      .slice(0, 12)
-      .map(({ s }) => s);
-    active = -1;
-    results.replaceChildren(
-      ...matches.map((s) => {
-        const item = li(span('name', s.name), ...(s.routes || []).map((id) => badge(state.network.routesById.get(id))));
-        item.setAttribute('role', 'option');
-        item.addEventListener('mousedown', (e) => { e.preventDefault(); pick(s); });
-        return item;
-      }),
-    );
-    if (!matches.length) results.replaceChildren(li(span('muted', 'Aucun arrêt trouvé')));
-    results.hidden = false;
+  await ensureMap().catch(() => {});
+  if (!alive()) return;
+  const result = await mod.openItinerary(container, ctx);
+  app.cleanup.push(() => {
+    if (typeof result === 'function') result();
+    else (result?.close || result?.destroy)?.call(result);
+    const map = app.map;
+    if (map) {
+      for (const l of map.getStyle().layers.filter((x) => x.id.startsWith('itin-'))) map.removeLayer(l.id);
+      for (const s of Object.keys(map.getStyle().sources).filter((x) => x.startsWith('itin-'))) map.removeSource(s);
+    }
   });
-  input.addEventListener('keydown', (e) => {
-    if (e.key === 'ArrowDown') { active = Math.min(active + 1, matches.length - 1); highlight(); e.preventDefault(); }
-    else if (e.key === 'ArrowUp') { active = Math.max(active - 1, 0); highlight(); e.preventDefault(); }
-    else if (e.key === 'Enter' && matches.length) pick(matches[Math.max(active, 0)]);
-    else if (e.key === 'Escape') results.hidden = true;
-  });
-  input.addEventListener('blur', () => setTimeout(() => { results.hidden = true; }, 100));
 }
 
-// ---------- Hors-ligne ----------
+// ---------- Réseaux et À propos ----------
+const REGIONS = { bretagne: 'Bretagne', normandie: 'Normandie', 'pays-de-la-loire': 'Pays de la Loire', national: 'National' };
+function renderNetworks() {
+  header({ title: 'Réseaux' });
+  const view = $('view');
+  const byRegion = new Map();
+  for (const n of nets.index.networks) {
+    const r = REGIONS[n.region] || 'Autres';
+    if (!byRegion.has(r)) byRegion.set(r, []);
+    byRegion.get(r).push(n);
+  }
+  view.append(h('p.small.muted.pad', `${nets.index.networks.length} réseaux, tous réunis dans WestGo : pas besoin d'en choisir un.`));
+  for (const [r, list] of byRegion) {
+    view.append(h('h2.list-title', r), h('ul.list', list.map((n) => h('li', h('a.row', { href: `#/reseau/${encodeURIComponent(n.id)}` },
+      h('div.row-main', h('div.row-title', n.name), h('div.row-sub', [n.city, n.counts ? `${n.counts.routes} lignes · ${n.counts.stops} arrêts` : null].filter(Boolean).join(' · '))),
+      icon('chevron', { cls: 'chev' }))))));
+  }
+}
+
+function renderAbout() {
+  header({ title: 'À propos' });
+  const gen = nets.index?.generated_at ? new Date(nets.index.generated_at).toLocaleString('fr-FR') : 'inconnue';
+  $('view').append(h('div.prose',
+    h('p', h('strong', `WestGo ${VERSION}`), ' : horaires, lignes et itinéraires des transports du Grand Ouest (Bretagne, Normandie, Pays de la Loire), réunis dans une seule application.'),
+    h('p', 'Gratuit, sans compte ni publicité. Vos favoris restent sur votre appareil. L\'application fonctionne hors-ligne avec les horaires théoriques déjà consultés.'),
+    h('p', `Données : GTFS publiés par les réseaux et transport.data.gouv.fr (Licence Ouverte / ODbL), mises à jour chaque nuit. Dernière mise à jour : ${gen}.`),
+    h('p', 'Carte : © OpenStreetMap contributors, OpenFreeMap, MapLibre.'),
+    h('p.small.muted', 'Les horaires affichés sont théoriques. Les positions des véhicules sont estimées à partir de ces horaires.'),
+  ));
+}
+
+// ---------- Hors-ligne, retour Android ----------
 function setupOnlineStatus() {
   const update = () => { $('offline-banner').hidden = navigator.onLine; };
   window.addEventListener('online', update);
@@ -293,64 +1063,44 @@ function registerServiceWorker() {
   }
 }
 
-// ---------- Démarrage ----------
-let map;
+function setupBackButton() {
+  const cap = globalThis.Capacitor;
+  if (!cap?.isNativePlatform?.()) return;
+  const App = cap.Plugins?.App || cap.registerPlugin?.('App');
+  if (!App?.addListener) return;
+  App.addListener('backButton', () => {
+    if (closeDrawer()) return;
+    if (parseHash().path === '') App.exitApp();
+    else history.back();
+  });
+}
 
+// ---------- Démarrage ----------
 async function main() {
   setupOnlineStatus();
   registerServiceWorker();
-  setupSearch();
+  setupDrawer();
+  setupBackButton();
+  $('info-banner').addEventListener('click', () => { $('info-banner').hidden = true; });
+  document.addEventListener('keydown', (e) => e.key === 'Escape' && closeDrawer());
 
-  $('fav-toggle').addEventListener('click', () => {
-    const panel = $('favorites');
-    panel.hidden = !panel.hidden;
-    $('fav-toggle').setAttribute('aria-expanded', String(!panel.hidden));
-    if (!panel.hidden) renderFavorites();
-  });
-  $('stop-fav').addEventListener('click', toggleFavorite);
-  document.querySelectorAll('[data-close]').forEach((b) =>
-    b.addEventListener('click', () => {
-      if (b.dataset.close === 'sheet') closeSheet();
-      else $(b.dataset.close).hidden = true;
-    }),
-  );
-  document.addEventListener('keydown', (e) => e.key === 'Escape' && closeSheet());
+  const saved = await getSetting('position').catch(() => null);
+  if (saved?.lat) app.position = { lat: saved.lat, lon: saved.lon, real: false };
 
-  const [index, style] = await Promise.all([loadNetworks(), loadStyle()]);
-  const wanted = (await getSetting('network')) || 'bibus';
-  const meta = index.networks.find((n) => n.id === wanted) || index.networks[0];
-  state.network = await loadNetwork(meta);
-  state.calendar = await loadCalendar(meta).catch(() => null);
-  await setSetting('network', meta.id);
-  setupNetworkPicker(index, meta);
-
-  if (index.sample) {
-    const b = $('sample-banner');
-    b.textContent = 'Données d\'exemple (approximatives) ✕';
-    b.hidden = false;
-    b.addEventListener('click', () => { b.hidden = true; }, { once: true });
+  await initNetworks();
+  if (!app.position) {
+    const first = nets.byId.get('star') || nets.index.networks[0];
+    app.position = first?.center ? { lat: first.center[1], lon: first.center[0], real: false } : null;
   }
+  if (nets.index.sample) toast('Données d\'exemple (approximatives)');
 
-  map = new maplibregl.Map({
-    container: 'map',
-    style,
-    center: meta.center,
-    zoom: 13,
-    maxBounds: [[-6.5, 46.0], [0.5, 50.2]], // Grand Ouest + îles Anglo-Normandes
-    attributionControl: { compact: true },
-  });
-  map.addControl(new maplibregl.NavigationControl({ showCompass: true }), 'bottom-right');
-  map.addControl(
-    new maplibregl.GeolocateControl({ positionOptions: { enableHighAccuracy: true }, trackUserLocation: true }),
-    'bottom-right',
-  );
-  map.on('load', () => addStopLayers(map, state.network, style));
-  window.westgo = { map, state }; // pratique pour déboguer depuis la console
+  window.addEventListener('hashchange', router);
+  await router();
+  locate().then((p) => p && watchPosition());
+  checkForUpdate().catch(() => {});
 }
 
 main().catch((e) => {
   console.error(e);
-  const b = $('sample-banner');
-  b.textContent = 'Impossible de charger les données. Réessayez avec une connexion.';
-  b.hidden = false;
+  $('view').replaceChildren(h('p.empty', 'Impossible de charger les données. Réessayez avec une connexion.'));
 });

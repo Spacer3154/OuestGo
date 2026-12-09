@@ -353,30 +353,33 @@ function reconstruct(graph, inst, labels, arr, k, target, q) {
 export function plan(graph, q, count = 5) {
   const horizon = q.horizon ?? 720;
   const days = dayInstances(graph, q.day, q.depMin, horizon + 240);
+  // j est dominé par o si o part au plus tôt aussi tard, arrive au plus tard aussi tôt, avec au plus
+  // autant de correspondances (et fait strictement mieux sur un point)
+  const dominates = (o, j) => o.depMin >= j.depMin && o.arrMin <= j.arrMin && o.transfers <= j.transfers
+    && (o.depMin > j.depMin || o.arrMin < j.arrMin || o.transfers < j.transfers);
   const seen = new Set();
-  const out = [];
+  let out = [];
   let dep = q.depMin;
-  for (let iter = 0; iter < count * 4 && out.length < count * 2; iter++) {
+  // Chaque passe part juste après le départ du trajet précédent : avec un bus de rabattement
+  // fréquent, plusieurs passes retombent sur la même arrivée (le trajet partant le plus tard la garde).
+  for (let iter = 0; iter < count * 8; iter++) {
     const js = route(graph, { ...q, depMin: dep }, days);
     if (!js.length) break;
     let nextDep = INF;
     for (const j of js) {
-      const firstRide = j.legs.find((l) => l.mode === 'transit');
-      if (!firstRide) continue;
+      if (!j.legs.some((l) => l.mode === 'transit')) continue;
+      nextDep = Math.min(nextDep, j.depMin + 1);
       const key = j.legs.filter((l) => l.mode === 'transit').map((l) => `${l.route.id}@${l.dep}`).join('|');
-      nextDep = Math.min(nextDep, firstRide.dep - (j.legs[0].mode === 'walk' ? j.legs[0].minutes : 0) + 1);
       if (seen.has(key)) continue;
       seen.add(key);
+      if (out.some((o) => dominates(o, j))) continue;
+      out = out.filter((o) => !dominates(j, o));
       out.push(j);
     }
-    if (nextDep >= INF || nextDep > q.depMin + horizon) break;
+    const arrivals = new Set(out.map((o) => o.arrMin));
+    if (arrivals.size > count || nextDep >= INF || nextDep > q.depMin + horizon) break;
     dep = Math.max(dep + 1, nextDep);
   }
-  // un trajet qui part plus tôt (ou en même temps) sans arriver plus tôt, avec autant de
-  // correspondances ou plus, qu'un autre trajet n'apporte rien
-  const dominated = (j) => out.some((o) => o !== j && o.depMin >= j.depMin && o.arrMin <= j.arrMin
-    && o.transfers <= j.transfers && (o.depMin > j.depMin || o.arrMin < j.arrMin || o.transfers < j.transfers));
-  const kept = out.filter((j) => !dominated(j));
-  kept.sort((a, b) => a.arrMin - b.arrMin || a.transfers - b.transfers);
-  return kept.slice(0, count).sort((a, b) => a.depMin - b.depMin || a.arrMin - b.arrMin);
+  out.sort((a, b) => a.arrMin - b.arrMin || a.transfers - b.transfers);
+  return out.slice(0, count).sort((a, b) => a.depMin - b.depMin || a.arrMin - b.arrMin);
 }

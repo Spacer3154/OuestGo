@@ -15,46 +15,35 @@
   <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
-  <header class="topbar">
-    <img class="logo" src="icons/icon-192.png" alt="" width="32" height="32">
-    <select id="network" class="network" aria-label="Réseau de transport" hidden></select>
-    <div class="search">
-      <input id="search" type="search" placeholder="Rechercher un arrêt…" autocomplete="off" aria-label="Rechercher un arrêt" aria-controls="search-results">
-      <ul id="search-results" class="results" role="listbox" hidden></ul>
+  <header id="appbar" class="appbar">
+    <div class="appbar-row">
+      <button id="nav-btn" class="icon-btn" type="button" aria-label="Menu"></button>
+      <div id="appbar-brand" class="brand"><img src="icons/icon-192.png" alt="" width="28" height="28"><span>WestGo</span></div>
+      <div id="appbar-actions" class="appbar-actions"></div>
     </div>
-    <button id="fav-toggle" class="icon-btn" type="button" aria-label="Mes favoris" aria-expanded="false">★</button>
+    <div id="appbar-title" class="appbar-title"></div>
+    <nav id="tabs" class="tabs" hidden></nav>
   </header>
 
   <div class="banners">
     <div id="offline-banner" class="banner" role="status" hidden>Hors-ligne : horaires théoriques</div>
-    <button id="sample-banner" class="banner banner-info" type="button" title="Masquer" hidden></button>
+    <button id="info-banner" class="banner banner-info" type="button" title="Masquer" hidden></button>
   </div>
 
-  <main id="map" aria-label="Carte"></main>
+  <main id="view" class="view" tabindex="-1"></main>
 
-  <aside id="favorites" class="panel" hidden aria-label="Mes favoris">
-    <div class="panel-head">
-      <h2>Mes favoris</h2>
-      <button class="icon-btn" type="button" data-close="favorites" aria-label="Fermer">✕</button>
-    </div>
-    <ul id="fav-list" class="list"></ul>
-    <p id="fav-empty" class="muted">Aucun favori pour l'instant. Touchez un arrêt puis ☆ pour l'ajouter.</p>
-  </aside>
+  <!-- La carte est unique : elle est déplacée dans l'écran qui l'affiche (Carte, plan de ligne…). -->
+  <div id="map-park" hidden><div id="map" class="map" aria-label="Carte"></div></div>
 
-  <section id="sheet" class="sheet" hidden aria-live="polite">
-    <div class="panel-head">
-      <div>
-        <h2 id="stop-name"></h2>
-        <div id="stop-routes" class="badges"></div>
-      </div>
-      <div class="actions">
-        <button id="stop-fav" class="icon-btn" type="button" aria-pressed="false" aria-label="Ajouter aux favoris">☆</button>
-        <button class="icon-btn" type="button" data-close="sheet" aria-label="Fermer">✕</button>
-      </div>
+  <div id="scrim" class="scrim" hidden></div>
+  <nav id="drawer" class="drawer" aria-label="Menu principal" aria-hidden="true">
+    <div class="drawer-head">
+      <img src="icons/icon-192.png" alt="" width="44" height="44">
+      <div><strong>WestGo</strong><div class="small">Transports du Grand Ouest</div></div>
     </div>
-    <p class="muted small" id="dep-note">Prochains départs (horaires théoriques)</p>
-    <ul id="departures" class="list departures"></ul>
-  </section>
+    <ul id="drawer-list" class="drawer-list"></ul>
+    <p class="drawer-foot small">Gratuit, sans compte, sans pub.<br>Vos données restent sur votre appareil.</p>
+  </nav>
 
   <script src="vendor/maplibre-gl/maplibre-gl.js"></script>
   <script type="module" src="js/app.js"></script>

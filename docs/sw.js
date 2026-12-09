@@ -1,6 +1,6 @@
 // Service Worker WestGo : coquille de l'app en cache, données réseau et carte disponibles hors-ligne.
 // Pensez à incrémenter VERSION à chaque modification des fichiers de la coquille.
-const VERSION = 'v2';
+const VERSION = 'v3';
 const SHELL_CACHE = `westgo-shell-${VERSION}`;
 const DATA_CACHE = 'westgo-data';
 const MAP_CACHE = 'westgo-map';
@@ -15,6 +15,14 @@ const SHELL = [
   'js/data.js',
   'js/db.js',
   'js/schedule.js',
+  'js/networks.js',
+  'js/lines.js',
+  'js/ui.js',
+  'js/update.js',
+  'js/itinerary.js',
+  'js/raptor.js',
+  'js/geocode.js',
+  'css/itinerary.css',
   'vendor/maplibre-gl/maplibre-gl.js',
   'vendor/maplibre-gl/maplibre-gl.css',
   'icons/icon-192.png',
@@ -22,10 +30,18 @@ const SHELL = [
   'icons/favicon-32.png',
 ];
 
+// Fichiers mis en cache s'ils existent (un échec n'empêche pas l'installation).
+const OPTIONAL = [];
+
 const MAP_HOSTS = ['tiles.openfreemap.org'];
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(SHELL_CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  event.waitUntil(
+    caches
+      .open(SHELL_CACHE)
+      .then((c) => c.addAll(SHELL).then(() => Promise.allSettled(OPTIONAL.map((f) => c.add(f)))))
+      .then(() => self.skipWaiting()),
+  );
 });
 
 self.addEventListener('activate', (event) => {
