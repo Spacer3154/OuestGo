@@ -1,8 +1,12 @@
 # Format des données WestGo (`docs/data/`)
 
 Fichiers générés chaque nuit par `pipeline/build.py` (workflow `.github/workflows/gtfs-nightly.yml`)
-à partir des GTFS listés dans `pipeline/sources.toml`. **Ne pas modifier à la main** : tout est
-écrasé à la prochaine exécution.
+à partir des GTFS listés dans `pipeline/sources.toml`.
+
+**Ces fichiers ne sont pas dans git** (~250 Mo pour ~70 réseaux) : le workflow les génère puis publie
+`docs/` sur GitHub Pages. Ils sont lisibles sur `https://spacer3154.github.io/WestGo/data/…`.
+En local, lancer `python pipeline/build.py --only bibus` pour en produire (sinon la PWA utilise
+`docs/sample-data/`).
 
 Tous les fichiers sont du JSON UTF-8 compact. Les chemins sont relatifs à `docs/data/`.
 GitHub Pages les sert compressés (gzip), le poids réel transféré est environ 5 fois plus faible.
@@ -30,10 +34,16 @@ GitHub Pages les sert compressés (gzip), le poids réel transféré est environ
     "feed_end": "2027-01-03",
     "source": "https://…/medias.zip",
     "updated_at": "2026-12-09T02:15:03Z",
-    "counts": {"routes": 69, "stops": 540, "departures": 142341}
+    "counts": {"routes": 69, "stops": 540, "departures": 142341},
+    "feed": "bibus"
   }]
 }
 ```
+
+- `region` : `bretagne`, `normandie`, `pays-de-la-loire` ou `national` (SNCF). La liste est triée
+  par région puis par nom.
+- `city` : texte libre (ville, zone ou type de service), peut être vide.
+- `feed` : nom de la source dans `sources.toml` (plusieurs réseaux peuvent venir d'un même agrégat).
 
 - `center`, `bbox` : ordre **[lon, lat]** (convention MapLibre / GeoJSON).
 - `feed_start` / `feed_end` : validité du GTFS source. Si `feed_end` est dépassée, afficher un avertissement.
@@ -71,9 +81,12 @@ GitHub Pages les sert compressés (gzip), le poids réel transféré est environ
  "dates": {"2026-12-09": [2, 3, 5, 9], "2026-12-10": [2, 3, 9]}}
 ```
 
-- `services` : liste des `service_id` GTFS ; les fichiers de départs y font référence **par index**.
+- `services` : liste des services, référencés **par index** dans les fichiers de départs.
+  Un service peut regrouper plusieurs `service_id` GTFS séparés par `|` (un même départ publié
+  sous plusieurs calendriers n'est écrit qu'une fois). L'app n'a pas besoin de lire ces textes.
 - `dates` : pour chaque jour (heure de Paris) des 60 prochains jours, index des services actifs.
   Un jour absent = aucun service.
+- Seuls les départs qui circulent au moins un jour de cette fenêtre sont publiés.
 
 ## `<id>/departures/<stop_id>.json` — départs d'un arrêt
 
@@ -110,6 +123,16 @@ const next = file.d.filter(([m, , , s]) =>
 ).slice(0, 10);
 ```
 
+## `bikes.json` — vélos et trottinettes en libre-service
+
+```json
+{"generated_at": "…", "systems": [
+  {"id": "velozef", "name": "VéloZef", "city": "Brest", "gbfs": "https://…/gbfs.json"}]}
+```
+
+Seulement la liste des flux : l'app lit le `gbfs` (temps réel, CORS selon l'opérateur) pour
+trouver `station_information` / `station_status` ou `free_bike_status`.
+
 ## Ajouter un réseau
 
 Éditer `pipeline/sources.toml` (une source + un bloc `[[networks]]`), puis lancer :
@@ -119,5 +142,7 @@ python pipeline/build.py --only <id>
 python -m unittest discover -s pipeline/tests
 ```
 
-Pour découper un agrégat régional (ex. KorriGo Bretagne, Atoumod Normandie, Destinéo Pays de la Loire),
-indiquer `agencies = ["texte"]` : seules les agences dont le nom contient ce texte sont gardées.
+Les agrégats régionaux (KorriGo Bretagne, Atoumod Normandie, Destinéo Pays de la Loire) sont
+déclarés en `[[aggregates]]` et découpés automatiquement en un réseau par agence : une nouvelle
+agence publiée dans l'agrégat apparaît d'elle-même. `python pipeline/discover.py` liste les jeux
+GTFS et GBFS de transport.data.gouv.fr pour le Grand Ouest.

@@ -1,4 +1,9 @@
-name: GTFS nocturne
+name: Données GTFS et déploiement
+
+# Chaque nuit : télécharge les GTFS, génère docs/data/ et publie tout le dossier docs/ sur GitHub Pages.
+# Les données générées (~250 Mo, ~30 Mo compressées) ne sont PAS commitées : elles ne vivent que dans
+# le site publié et dans le cache Actions (qui sert de secours si une source est en panne).
+# Prérequis : Settings > Pages > Build and deployment > Source = « GitHub Actions ».
 
 on:
   schedule:
@@ -6,26 +11,25 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: "Réseau unique à reconstruire (id de sources.toml), vide = tous"
+        description: "Réseau ou source à reconstruire seul (vide = tout)"
         required: false
         default: ""
   push:
-    branches: [main]
-    paths:
-      - "pipeline/**"
-      - ".github/workflows/gtfs-nightly.yml"
+    branches: [main]        # toute modif de la PWA ou du pipeline redéploie le site
 
 permissions:
-  contents: write
+  contents: read
+  pages: write
+  id-token: write
 
 concurrency:
-  group: gtfs-nightly
+  group: pages
   cancel-in-progress: false
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
@@ -36,6 +40,15 @@ jobs:
       - name: Tests du pipeline
         run: python -m unittest discover -s pipeline/tests -v
 
+      - name: Restaurer les données de la veille
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            docs/data
+            !docs/data/FORMAT.md
+          key: westgo-data-${{ github.run_id }}
+          restore-keys: westgo-data-
+
       - name: Construire les données
         env:
           ONLY: ${{ inputs.only }}
@@ -45,16 +58,28 @@ jobs:
           else
             python pipeline/build.py
           fi
+          du -sh docs/data
 
-      - name: Publier docs/data
-        run: |
-          git config user.name "ouestgo-bot"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A docs/data
-          if git diff --cached --quiet; then
-            echo "Aucun changement."
-            exit 0
-          fi
-          git commit -m "data: mise à jour GTFS $(date -u +%Y-%m-%d)"
-          git pull --rebase --autostash origin "${GITHUB_REF_NAME}"
-          git push origin "HEAD:${GITHUB_REF_NAME}"
+      - name: Sauvegarder les données
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            docs/data
+            !docs/data/FORMAT.md
+          key: westgo-data-${{ github.run_id }}
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

@@ -2,3 +2,6 @@ __pycache__/
 *.pyc
 docs/data/.tmp-*/
 node_modules/
+# Données générées par pipeline/build.py (publiées sur GitHub Pages, jamais commitées)
+docs/data/*
+!docs/data/FORMAT.md
