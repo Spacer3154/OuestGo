@@ -11,5 +11,4 @@ jobs:
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
       - run: python pipeline/discover.py --agencies > discover.json
-      - uses: actions/upload-artifact@v4
-        with: {name: discover, path: discover.json}
+      - run: python -c "import json,sys;[print('DS',json.dumps(x,ensure_ascii=False)) for x in json.loads(open('discover.json').readline())]"; grep -v '^\[' discover.json || true
