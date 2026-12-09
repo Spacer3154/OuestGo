@@ -1,0 +1,15 @@
+name: Découverte des sources (temporaire)
+on:
+  push:
+    branches: [feat/all-networks]
+    paths: [pipeline/discover.py, .github/workflows/discover.yml]
+jobs:
+  discover:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: python pipeline/discover.py --agencies > discover.json
+      - uses: actions/upload-artifact@v4
+        with: {name: discover, path: discover.json}
