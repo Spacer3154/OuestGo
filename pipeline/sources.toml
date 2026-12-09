@@ -1,29 +1,82 @@
-# Sources GTFS traitées chaque nuit par pipeline/build.py
+# Sources traitées chaque nuit par pipeline/build.py
 #
-# [sources.<nom>]   : un fichier GTFS à télécharger (une seule fois par exécution).
-# [[networks]]      : un réseau publié dans docs/data/<id>/.
-#   - source        : nom de la source à utiliser.
-#   - agencies      : (optionnel) ne garder que les agences dont agency_name
-#                     contient l'un de ces textes (insensible à la casse).
-#                     Sert à découper un agrégat régional en réseaux.
-#   - enabled       : false pour désactiver un réseau sans supprimer sa config.
+# [sources.<nom>]  un fichier GTFS, téléchargé une seule fois par exécution :
+#     dataset = "<slug transport.data.gouv.fr>"   -> URL du GTFS résolue chaque nuit via l'API
+#                                                     (les URLs static.data.gouv.fr changent à chaque mise à jour)
+#     url     = "https://…"                       -> URL fixe (prioritaire si dataset échoue ou absent)
+#     bbox    = [minLon, minLat, maxLon, maxLat]  -> (optionnel) ne garder que les arrêts de cette zone
 #
-# Pour ajouter un réseau : ajouter (si besoin) une source, puis un bloc [[networks]].
-# Les URLs viennent de transport.data.gouv.fr (fiche "ressources" de chaque jeu).
+# [[networks]]     un réseau publié dans docs/data/<id>/ à partir d'une source (entière ou filtrée) :
+#     agencies = ["texte", …]  ne garder que les agences dont le nom contient l'un de ces textes
+#
+# [[aggregates]]   un agrégat régional découpé automatiquement en un réseau par agence :
+#     exclude = ["texte"]                 agences ignorées (ex. réseau déjà pris en direct)
+#     [[aggregates.groups]]               plusieurs agences réunies en un seul réseau
+#     Les autres agences deviennent chacune un réseau : "STAR (Rennes Métropole)" -> id "star",
+#     name "STAR", city "Rennes Métropole".
+#
+# [[bikes]]        vélos / trottinettes en libre-service (GBFS) : seulement listés dans bikes.json,
+#                  la PWA interroge le flux temps réel directement.
+#
+# Les slugs et URLs viennent de transport.data.gouv.fr (outil : pipeline/discover.py).
 
 [settings]
-calendar_days = 60          # nombre de jours couverts par calendar.json
+calendar_days = 60          # jours couverts par calendar.json
 timezone = "Europe/Paris"
 merge_radius_m = 400        # quais de même nom fusionnés en un arrêt dans ce rayon
 
+# ---------------------------------------------------------------- sources
+
 [sources.bibus]
-# https://transport.data.gouv.fr/datasets/horaires-theoriques-et-temps-reel-des-bus-et-tramways-circulant-sur-le-territoire-de-brest-metropole
 url = "https://s3.eu-west-1.amazonaws.com/files.orchestra.ratpdev.com/networks/bibus/exports/medias.zip"
 
-[sources.korrigo]
-# Agrégat régional Bretagne (24 réseaux, dont BreizhGo et Bibus)
-# https://transport.data.gouv.fr/datasets/base-de-donnees-multimodale-transports-publics-en-bretagne-korrigo-gtfs
+[sources.korrigo]      # Bretagne : 30+ agences (STAR, QUB, TUB, BreizhGo…)
+dataset = "base-de-donnees-multimodale-transports-publics-en-bretagne-korrigo-gtfs"
 url = "https://www.korrigo.bzh/ftp/OPENDATA/KORRIGOBRET.gtfs.zip"
+
+[sources.kiceo]
+dataset = "reseau-urbain-kiceo"
+
+[sources.glazgo]
+dataset = "reseau-urbain-glazgo"
+
+[sources.dinamo]
+dataset = "reseau-urbain-dinamo"
+
+[sources.atoumod]      # Normandie : Twisto, Astuce, LiA, Nomad, Néva, Cap Cotentin, ferries…
+dataset = "base-de-donnees-multimodale-des-reseaux-de-transport-public-normands"
+
+[sources.destineo]     # Pays de la Loire : Aléop, Naolib, Irigo, Ycéo, TUL, Impulsyon…
+dataset = "arrets-horaires-et-circuits-des-lignes-de-transports-en-commun-en-pays-de-la-loire-gtfs-destineo-reseaux-aom-aleop-1"
+url = "https://mobi-iti-pdl.okina.fr/static/mobiiti_technique/gtfs_global.zip"
+
+[sources.ogalo]
+dataset = "lignes-arrets-et-horaires-theorique-du-reseau-de-transport-gtfs-netex-saumur-val-de-loire-agglomeration"
+url = "https://mobi-iti-pdl.okina.fr/static/mobiiti_saumur_val_de_loire/gtfs_imported-id_saumur.zip"
+
+[sources.oleane]
+dataset = "lignes-arrets-et-horaires-theorique-du-reseau-de-transport-gtfs-et-netex-les-sables-dolonne-agglomeration"
+url = "https://mobi-iti-pdl.okina.fr/static/mobiiti_les_sables_d_olonne/gtfs_imported-id_oleane.zip"
+
+[sources.lila]
+dataset = "reseau-urbain-scolaire-lila"
+
+[sources.maybus]
+dataset = "horaires-theoriques-et-temps-reel-du-reseau-maybus-mayenne-gtfs-gtfs-rt"
+url = "https://zenbus.net/gtfs/static/download.zip?dataset=maybus"
+
+[sources.bacs_loire]
+dataset = "horaires-des-bacs-de-loire-en-loire-atlantique-gtfs"
+
+[sources.setram]
+dataset = "gtfs-du-reseau-des-transports-bus-et-tramway-setram-circulant-sur-le-territoire-le-mans-metropole"
+
+[sources.sncf]         # France entière, réduit au Grand Ouest par bbox
+dataset = "horaires-sncf"
+url = "https://eu.ftp.opendatasoft.com/sncf/plandata/Export_OpenData_SNCF_GTFS_NewTripId.zip"
+bbox = [-5.3, 46.2, 1.9, 50.2]
+
+# ---------------------------------------------------------------- réseaux pris en direct
 
 [[networks]]
 id = "bibus"
@@ -33,9 +86,254 @@ region = "bretagne"
 source = "bibus"
 
 [[networks]]
-id = "breizhgo"
-name = "BreizhGo"
-city = "Bretagne"
+id = "kiceo"
+name = "Kicéo"
+city = "Vannes"
 region = "bretagne"
+source = "kiceo"
+
+[[networks]]
+id = "glazgo"
+name = "Glazgo"
+city = "Auray-Quiberon"
+region = "bretagne"
+source = "glazgo"
+
+[[networks]]
+id = "dinamo"
+name = "Dinamo"
+city = "Dinan"
+region = "bretagne"
+source = "dinamo"
+
+[[networks]]
+id = "ogalo"
+name = "Ogalo"
+city = "Saumur"
+region = "pays-de-la-loire"
+source = "ogalo"
+
+[[networks]]
+id = "oleane"
+name = "Oléane"
+city = "Les Sables-d'Olonne"
+region = "pays-de-la-loire"
+source = "oleane"
+
+[[networks]]
+id = "lila"
+name = "Lila Presqu'île"
+city = "Guérande / La Baule"
+region = "pays-de-la-loire"
+source = "lila"
+
+[[networks]]
+id = "maybus"
+name = "May'Bus"
+city = "Mayenne"
+region = "pays-de-la-loire"
+source = "maybus"
+
+[[networks]]
+id = "bacs-de-loire"
+name = "Bacs de Loire"
+city = "Loire-Atlantique"
+region = "pays-de-la-loire"
+source = "bacs_loire"
+
+[[networks]]
+id = "setram"
+name = "Setram"
+city = "Le Mans"
+region = "pays-de-la-loire"
+source = "setram"
+
+[[networks]]
+id = "sncf"
+name = "SNCF"
+city = "TGV, Intercités, TER"
+region = "national"
+source = "sncf"
+
+# ---------------------------------------------------------------- agrégats régionaux
+
+[[aggregates]]
 source = "korrigo"
-agencies = ["breizhgo"]
+region = "bretagne"
+exclude = ["bibus", "kicéo", "dinamo"]   # pris en direct ci-dessus (Glazgo absent de KorriGo)
+cities = { finist-air = "Brest – Ouessant", guingamp-paimpol-mobilite = "Guingamp, Paimpol", reseau-coralie = "Concarneau", ar-bus = "Landerneau" }
+
+  [[aggregates.groups]]
+  id = "breizhgo"
+  name = "BreizhGo"
+  city = "Bretagne (cars, TER, bateaux)"
+  match = ["breizhgo", "liaison"]
+
+  [[aggregates.groups]]
+  id = "lineotim"
+  name = "Linéotim"
+  city = "Morlaix"
+  match = ["linéotim"]
+
+[[aggregates]]
+source = "atoumod"
+region = "normandie"
+cities = { brittany-ferries = "Caen, Cherbourg ↔ Angleterre", transmanche-ferries = "Dieppe ↔ Newhaven", navette-pontorson-le-mont-st-michel = "Pontorson" }
+
+  [[aggregates.groups]]
+  id = "nomad"
+  name = "Nomad"
+  city = "Normandie (trains, cars)"
+  match = ["nomad"]
+
+  [[aggregates.groups]]
+  id = "sngo"
+  name = "SN'go!"
+  city = "Vernon, Les Andelys"
+  match = ["sn'go"]
+
+[[aggregates]]
+source = "destineo"
+region = "pays-de-la-loire"
+exclude = ["sncf", "oleane"]                # SNCF à part ; Oléane pris en direct (plus complet)
+cities = { naolib = "Nantes", irigo = "Angers", tul = "Laval", yceo = "Saint-Nazaire", impulsyon = "La Roche-sur-Yon", choletbus = "Cholet", reso = "Sablé-sur-Sarthe" }
+
+  [[aggregates.groups]]
+  id = "aleop"
+  name = "Aléop"
+  city = "Pays de la Loire (cars, TER, Yeu)"
+  match = ["aléop", "aleop"]
+
+# ---------------------------------------------------------------- vélos en libre-service (GBFS)
+
+[[bikes]]
+id = "velozef"
+name = "VéloZef"
+city = "Brest"
+gbfs = "https://gbfs.partners.fifteen.eu/gbfs/brest/gbfs.json"
+
+[[bikes]]
+id = "ti-velo"
+name = "Ti Vélo"
+city = "Landerneau"
+gbfs = "https://gbfs.partners.fifteen.eu/gbfs/landerneau/gbfs.json"
+
+[[bikes]]
+id = "star-velo"
+name = "STAR le vélo"
+city = "Rennes"
+gbfs = "https://eu.ftp.opendatasoft.com/star/gbfs/gbfs.json"
+
+[[bikes]]
+id = "velobaie"
+name = "VéloBaie"
+city = "Saint-Brieuc"
+gbfs = "https://gateway.prod.partners-fs37hd8.zoov.site/gbfs/2.2/saintbrieuc/en/gbfs.json?key=YmE1ZDVlNDYtMGIwNy00MGEyLWIxZWYtNGEwOGQ4NTYxNTYz"
+
+[[bikes]]
+id = "aqta-velo"
+name = "Vélos AQTA"
+city = "Auray-Quiberon"
+gbfs = "https://gbfs.partners.fifteen.eu/gbfs/auray-quiberon/gbfs.json"
+
+[[bikes]]
+id = "pony-lorient"
+name = "Pony"
+city = "Lorient"
+gbfs = "https://proxy.transport.data.gouv.fr/resource/pony-lorient-gbfs/gbfs.json"
+
+[[bikes]]
+id = "twisto-velolib"
+name = "Twisto Vélolib"
+city = "Caen"
+gbfs = "https://gbfs.partners.fifteen.eu/gbfs/caen/gbfs.json"
+
+[[bikes]]
+id = "pony-herouville"
+name = "Pony"
+city = "Hérouville-Saint-Clair"
+gbfs = "https://proxy.transport.data.gouv.fr/resource/pony-herouville-gbfs/gbfs.json"
+
+[[bikes]]
+id = "lovelo"
+name = "Lovélo"
+city = "Rouen"
+gbfs = "https://gbfs.urbansharing.com/lovelolibreservice.fr/gbfs.json"
+
+[[bikes]]
+id = "voi-le-havre"
+name = "Voi"
+city = "Le Havre"
+gbfs = "https://api.voiapp.io/gbfs/fr/6bb6b5dc-1cda-4da7-9216-d3023a0bc54a/v2/336/gbfs.json"
+
+[[bikes]]
+id = "cap-cotentin-velo"
+name = "Vélos Cap Cotentin"
+city = "Cherbourg-en-Cotentin"
+gbfs = "https://api.gbfs.ecovelo.mobi/capcotentin/gbfs.json"
+
+[[bikes]]
+id = "semo-velo"
+name = "Vélos Semo"
+city = "Val-de-Reuil, Louviers"
+gbfs = "https://api.gbfs.ecovelo.mobi/semo/gbfs.json"
+
+[[bikes]]
+id = "naolib-bicloo"
+name = "Naolib Bicloo"
+city = "Nantes"
+gbfs = "https://api.cyclocity.fr/contracts/nantes/gbfs/gbfs.json"
+
+[[bikes]]
+id = "voi-nantes"
+name = "Voi"
+city = "Nantes"
+gbfs = "https://api.voiapp.io/gbfs/fr/6bb6b5dc-1cda-4da7-9216-d3023a0bc54a/v2/421/gbfs.json"
+
+[[bikes]]
+id = "velyceo"
+name = "VélYcéo"
+city = "Saint-Nazaire"
+gbfs = "https://api.gbfs.ecovelo.mobi/velyceo/gbfs.json"
+
+[[bikes]]
+id = "velo-baulois"
+name = "Vélo Baulois"
+city = "La Baule"
+gbfs = "https://api.gbfs.ecovelo.mobi/labaule/gbfs.json"
+
+[[bikes]]
+id = "pony-angers"
+name = "Pony"
+city = "Angers"
+gbfs = "https://proxy.transport.data.gouv.fr/resource/pony-angers-gbfs/gbfs.json"
+
+[[bikes]]
+id = "ogalo-velo"
+name = "Ogalo Vélo"
+city = "Saumur"
+gbfs = "https://api.gbfs.ecovelo.mobi/ogalo/gbfs.json"
+
+[[bikes]]
+id = "choletbus-velo"
+name = "Choletbus 2 roues"
+city = "Cholet"
+gbfs = "https://api.gbfs.ecovelo.mobi/choletbus/gbfs.json"
+
+[[bikes]]
+id = "impulsyon-velo"
+name = "Impulsyon Vélo"
+city = "La Roche-sur-Yon"
+gbfs = "https://api.gbfs.ecovelo.mobi/impulsyon/gbfs.json"
+
+[[bikes]]
+id = "petites-reines"
+name = "Les Petites Reines"
+city = "Les Sables-d'Olonne"
+gbfs = "https://api.gbfs.ecovelo.mobi/petitesreines/gbfs.json"
+
+[[bikes]]
+id = "bird-laval"
+name = "Bird"
+city = "Laval"
+gbfs = "https://mds.bird.co/gbfs/v2/public/provider/bird/laval/gbfs.json"

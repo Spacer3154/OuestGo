@@ -47,6 +47,15 @@ id = "bzh"
 name = "BreizhGo"
 source = "agg"
 agencies = ["breizhgo"]
+[[aggregates]]
+source = "agg"
+region = "test"
+exclude = ["breizhgo"]
+[[bikes]]
+id = "velo"
+name = "Vélo"
+city = "Brest"
+gbfs = "https://example.invalid/gbfs.json"
 [[networks]]
 id = "absent"
 source = "agg"
@@ -76,10 +85,16 @@ class BuildTest(unittest.TestCase):
 
     def test_index(self):
         idx = self.load("networks.json")
-        self.assertEqual([n["id"] for n in idx["networks"]], ["bzh"])
-        n = idx["networks"][0]
+        self.assertEqual(sorted(n["id"] for n in idx["networks"]), ["autre-reseau", "bzh"])
+        n = next(x for x in idx["networks"] if x["id"] == "bzh")
         self.assertEqual(n["files"]["stops"], "bzh/stops.json")
         self.assertEqual(len(n["bbox"]), 4)
+
+    def test_aggregate_split(self):
+        routes = self.load("autre-reseau/routes.json")
+        self.assertEqual([r["id"] for r in routes], ["X1"])
+        bikes = self.load("bikes.json")
+        self.assertEqual(bikes["systems"][0]["id"], "velo")
 
     def test_agency_filter_and_routes(self):
         routes = self.load("bzh/routes.json")
@@ -108,7 +123,7 @@ class BuildTest(unittest.TestCase):
 
     def test_timetable(self):
         idx = self.load("networks.json")
-        self.assertEqual(idx["networks"][0]["files"]["timetable"], "bzh/timetable.json")
+        self.assertEqual(next(n for n in idx["networks"] if n["id"] == "bzh")["files"]["timetable"], "bzh/timetable.json")
         order = [s["id"] for s in self.load("bzh/stops.json")]
         tt = self.load("bzh/timetable.json")
         by_route = {p["route"]: p for p in tt["patterns"]}
