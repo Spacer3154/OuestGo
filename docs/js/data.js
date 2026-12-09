@@ -70,3 +70,12 @@ export function stopsToGeoJSON(network) {
 
 // Recherche tolérante aux accents et à la casse.
 export const normalize = (s) => s.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
+
+// Courses par ligne (patterns), produit par le pipeline itinéraire : files.timetable (optionnel).
+export function loadTimetable(network) {
+  return network.files?.timetable ? load(network.files.timetable) : Promise.resolve(null);
+}
+
+export function loadShapes(network) {
+  return network.files?.shapes ? load(network.files.shapes) : Promise.resolve(null);
+}

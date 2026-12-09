@@ -32,4 +32,10 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Position : arrêts à proximité et centrage de la carte (demandée à l'utilisateur à la première utilisation) -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <!-- Mise à jour intégrée : ouvrir l'installeur Android sur l'APK téléchargée (avec accord de l'utilisateur) -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-feature android:name="android.hardware.location.gps" android:required="false" />
 </manifest>

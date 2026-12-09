@@ -61,6 +61,20 @@ export function addFavorite({ networkId, stop }) {
   return tx('favorites', 'readwrite', (s) => s.put(fav)).then(() => fav);
 }
 
+export const lineFavoriteKey = (networkId, routeId) => `line:${networkId}:${routeId}`;
+
+export function addLineFavorite({ networkId, route }) {
+  const fav = {
+    key: lineFavoriteKey(networkId, route.id),
+    type: 'line',
+    networkId,
+    routeId: route.id,
+    name: route.short_name || route.long_name,
+    addedAt: Date.now(),
+  };
+  return tx('favorites', 'readwrite', (s) => s.put(fav)).then(() => fav);
+}
+
 export function removeFavorite(key) {
   return tx('favorites', 'readwrite', (s) => s.delete(key));
 }
