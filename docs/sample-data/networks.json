@@ -1,0 +1,31 @@
+{
+ "generated_at": "2026-12-09T00:00:00Z",
+ "sample": true,
+ "networks": [
+  {
+   "id": "bibus",
+   "name": "Bibus",
+   "city": "Brest",
+   "region": "bretagne",
+   "center": [
+    -4.4861,
+    48.3904
+   ],
+   "bbox": [
+    -4.6,
+    48.34,
+    -4.38,
+    48.46
+   ],
+   "source": "Données d'exemple (approximatives) en attendant le pipeline GTFS",
+   "feed_start": "2026-12-01",
+   "feed_end": "2027-03-30",
+   "files": {
+    "stops": "bibus/stops.json",
+    "routes": "bibus/routes.json",
+    "calendar": "bibus/calendar.json",
+    "departures": "bibus/departures/"
+   }
+  }
+ ]
+}
