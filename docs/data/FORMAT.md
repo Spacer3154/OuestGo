@@ -24,7 +24,9 @@ GitHub Pages les sert compressés (gzip), le poids réel transféré est environ
       "stops": "bibus/stops.json",
       "routes": "bibus/routes.json",
       "calendar": "bibus/calendar.json",
-      "departures": "bibus/departures/"
+      "departures": "bibus/departures/",
+      "timetable": "bibus/timetable.json",
+      "shapes": "bibus/shapes.json"
     },
     "feed_start": "2026-12-08",
     "feed_end": "2027-01-03",
@@ -109,6 +111,41 @@ const next = file.d.filter(([m, , , s]) =>
   (aY.has(s) && m - 1440 >= nowMin)          // services de la veille après minuit
 ).slice(0, 10);
 ```
+
+## `<id>/timetable.json` — courses (calcul d'itinéraire, fiches ligne)
+
+```json
+{"services": ["WK", "SAM"],
+ "dates": {"2026-12-09": [0], "2026-12-12": [1]},
+ "patterns": [{
+   "route": "A", "headsign": "Porte de Gouesnou",
+   "stops": [12, 40, 41, 87],
+   "offsets": [[0, 2, 3, 6], [0, 2, 4, 8]],
+   "trips": [[408, 0, 0], [416, 0, 1]],
+   "no_board": [2],
+   "shape": 3
+ }]}
+```
+
+- `services` / `dates` : calendrier **propre à ce fichier** (un `service_id` GTFS par entrée, pas de
+  service combiné), même fenêtre de 60 jours que `calendar.json`.
+- Un **pattern** = une ligne (`route`, id de `routes.json`) + une direction (`headsign`) + une suite
+  d'arrêts. `stops` contient des **index dans `stops.json`** (le fichier écrit le même jour).
+- `trips` : `[minute de départ au 1er arrêt, index de service, index de profil]`, triés par heure.
+  Minutes depuis minuit du jour de service (peuvent dépasser 1440, comme pour les départs).
+- `offsets[profil][k]` : minutes écoulées entre le 1er arrêt et le k-ième (heure de départ, ou
+  d'arrivée si absente ; heures manquantes interpolées). Heure à l'arrêt k = `trip[0] + offsets[trip[2]][k]`.
+- Les courses d'un pattern ne se doublent jamais (si une course en double une autre, elle part dans
+  un autre pattern de même ligne et direction) : à chaque arrêt, l'ordre des courses est celui de `trips`.
+- `no_board` (optionnel) : positions dans `stops` où la montée est interdite. Le dernier arrêt n'est
+  jamais un point de montée.
+- `shape` (optionnel) : index du tracé dans `shapes.json`.
+
+## `<id>/shapes.json` — tracés des lignes
+
+Tableau de chaînes au format [Encoded Polyline](https://developers.google.com/maps/documentation/utilities/polylinealgorithm)
+(précision 5, ordre lat/lon), simplifiées à ~8 m. Présent seulement si le GTFS a un `shapes.txt` ;
+`networks.json` le déclare alors dans `files.shapes`. Sans tracé, relier les arrêts du pattern.
 
 ## Ajouter un réseau
 

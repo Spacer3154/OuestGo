@@ -70,3 +70,9 @@ export function stopsToGeoJSON(network) {
 
 // Recherche tolérante aux accents et à la casse.
 export const normalize = (s) => s.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
+
+// Fichier quelconque d'un réseau (ex. network.files.timetable), mis en cache comme les autres.
+export async function loadFile(path) {
+  if (root === null) await loadNetworks();
+  return load(path);
+}
