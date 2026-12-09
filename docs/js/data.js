@@ -79,3 +79,9 @@ export function loadTimetable(network) {
 export function loadShapes(network) {
   return network.files?.shapes ? load(network.files.shapes) : Promise.resolve(null);
 }
+
+// Fichier quelconque d'un réseau (ex. network.files.timetable), mis en cache comme les autres.
+export async function loadFile(path) {
+  if (root === null) await loadNetworks();
+  return load(path);
+}

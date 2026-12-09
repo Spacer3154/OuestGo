@@ -21,6 +21,10 @@ Le Service Worker fonctionne sur `localhost`. Pour voir une modification de la c
 | `docs/js/app.js` | Carte MapLibre, fiche arrêt, recherche, favoris |
 | `docs/js/data.js` | Chargement des JSON du pipeline (`docs/data/`, repli sur `docs/sample-data/`) |
 | `docs/js/schedule.js` | Calcul des prochains départs théoriques (gère les horaires après minuit) |
+| `docs/js/itinerary.js` | Écran Itinéraire : départ/arrivée (arrêts, GPS, adresses), heure, trajets, tracé sur la carte |
+| `docs/js/raptor.js` | Calcul d'itinéraire (algorithme RAPTOR) sur les `timetable.json`, multi-réseaux, correspondances à pied |
+| `docs/js/geocode.js` | Recherche d'adresses gratuite sans clé (Géoplateforme IGN, puis Photon / OpenStreetMap) |
+| `docs/css/itinerary.css` | Styles de l'écran Itinéraire (chargés par `itinerary.js`) |
 | `docs/js/db.js` | IndexedDB : favoris, réglages, export/import JSON |
 | `docs/sw.js` | Service Worker : coquille en cache, données en « réseau d'abord », tuiles en « cache d'abord » |
 | `docs/manifest.webmanifest` | Manifest PWA (installable) |
@@ -30,7 +34,16 @@ Le Service Worker fonctionne sur `localhost`. Pour voir une modification de la c
 ## Données
 
 Le pipeline GTFS nocturne écrit dans `docs/data/` (format décrit dans `docs/data/FORMAT.md`) :
-`networks.json`, puis par réseau `stops.json`, `routes.json`, `calendar.json` et `departures/<stop_id>.json`.
+`networks.json`, puis par réseau `stops.json`, `routes.json`, `calendar.json`, `departures/<stop_id>.json`,
+`timetable.json` (courses, pour l'itinéraire et les fiches ligne) et `shapes.json` (tracés).
+
+### Calcul d'itinéraire
+
+Tout se passe sur l'appareil, sans serveur : `itinerary.js` charge les `timetable.json` des réseaux dont la zone
+contient le départ ou l'arrivée (réseau urbain + cars régionaux + TER/SNCF), puis `raptor.js` cherche les trajets
+(au plus 5 véhicules, correspondances à pied jusqu'à 450 m, y compris entre deux réseaux). Seule la recherche
+d'adresses passe par Internet (Géoplateforme IGN, Photon) ; les arrêts et le calcul fonctionnent hors-ligne
+une fois les horaires en cache.
 Dès que `docs/data/networks.json` est publié, l'app l'utilise à la place du jeu d'exemple.
 
 ## Mise en ligne

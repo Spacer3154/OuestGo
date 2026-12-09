@@ -19,6 +19,10 @@ const SHELL = [
   'js/lines.js',
   'js/ui.js',
   'js/update.js',
+  'js/itinerary.js',
+  'js/raptor.js',
+  'js/geocode.js',
+  'css/itinerary.css',
   'vendor/maplibre-gl/maplibre-gl.js',
   'vendor/maplibre-gl/maplibre-gl.css',
   'icons/icon-192.png',
@@ -26,8 +30,8 @@ const SHELL = [
   'icons/favicon-32.png',
 ];
 
-// Fichiers ajoutés par d'autres modules (itinéraire) : mis en cache s'ils existent.
-const OPTIONAL = ['js/itinerary.js', 'js/raptor.js', 'js/geocode.js', 'css/itinerary.css'];
+// Fichiers mis en cache s'ils existent (un échec n'empêche pas l'installation).
+const OPTIONAL = [];
 
 const MAP_HOSTS = ['tiles.openfreemap.org'];
 
