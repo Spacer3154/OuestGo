@@ -1,0 +1,60 @@
+name: GTFS nocturne
+
+on:
+  schedule:
+    - cron: "15 2 * * *"   # 02:15 UTC, soit 03:15 (hiver) / 04:15 (été) à Brest
+  workflow_dispatch:
+    inputs:
+      only:
+        description: "Réseau unique à reconstruire (id de sources.toml), vide = tous"
+        required: false
+        default: ""
+  push:
+    branches: [main]
+    paths:
+      - "pipeline/**"
+      - ".github/workflows/gtfs-nightly.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: gtfs-nightly
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Tests du pipeline
+        run: python -m unittest discover -s pipeline/tests -v
+
+      - name: Construire les données
+        env:
+          ONLY: ${{ inputs.only }}
+        run: |
+          if [ -n "$ONLY" ]; then
+            python pipeline/build.py --only "$ONLY"
+          else
+            python pipeline/build.py
+          fi
+
+      - name: Publier docs/data
+        run: |
+          git config user.name "ouestgo-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A docs/data
+          if git diff --cached --quiet; then
+            echo "Aucun changement."
+            exit 0
+          fi
+          git commit -m "data: mise à jour GTFS $(date -u +%Y-%m-%d)"
+          git pull --rebase --autostash origin "${GITHUB_REF_NAME}"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
