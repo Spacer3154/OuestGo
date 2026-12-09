@@ -32,6 +32,7 @@ from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from timetable import write_timetable  # noqa: E402
+import realtime  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CONFIG = ROOT / "pipeline" / "sources.toml"
@@ -507,6 +508,8 @@ def build_network(net: dict, src: SourceData, settings: dict, out_dir: Path, sou
         "counts": {"routes": len(routes_out), "stops": len(stops_out), "departures": n_deps},
     }
     log(f"  {nid}: {len(routes_out)} lignes, {len(stops_out)} arrêts, {n_deps} départs")
+    # identifiants GTFS d'origine, pour vérifier les flux temps réel (retirés avant publication)
+    entry["_ids"] = (set(routes), set(trips), set(gmap) | {k for k in published if not k.startswith("~")})
     return entry
 
 
@@ -613,6 +616,8 @@ def main(argv=None) -> int:
         by_source.setdefault(a["source"], {"nets": [], "aggs": []})["aggs"].append(a)
 
     entries: dict[str, dict] = {}
+    rt_config: dict[str, dict] = cfg.get("realtime", {})
+    rt_report: dict[str, list] = {}
     failures: list[str] = []
     attempted_sources: set[str] = set()
     used_ids = {n["id"] for n in direct}
@@ -648,6 +653,8 @@ def main(argv=None) -> int:
                         n["id"] = f"{n['id']}-{slugify(n['region'])}"
                     used_ids.add(n["id"])
                     n["feed"] = src_name
+                    if agg.get("realtime"):
+                        n["realtime"] = dict(agg["realtime"])
                     if selected(n["id"], src_name):
                         nets.append(n)
 
@@ -657,6 +664,18 @@ def main(argv=None) -> int:
                 try:
                     entry = build_network(net, data, settings, args.out / nid, url)
                     entry["feed"] = src_name
+                    ids = entry.pop("_ids")
+                    rt_cfg = {**net.get("realtime", {}), **rt_config.get(nid, {})}
+                    if rt_cfg:
+                        block, report = realtime.check_network(rt_cfg, *ids)
+                        if block:
+                            entry["realtime"] = block
+                        rt_report[nid] = report
+                        for r in report:
+                            state = r.get("error") or ("ids OK" if r.get("match") else
+                                                       "ids d'un autre GTFS : écarté" if r.get("match") is False
+                                                       else "flux vide, non vérifié")
+                            log(f"  temps réel {r['kind']}: {state}, CORS {r.get('cors')}")
                     entries[nid] = entry
                 except Exception as e:  # un réseau en échec ne bloque pas les autres
                     failures.append(nid)
@@ -695,6 +714,16 @@ def main(argv=None) -> int:
         "systems": [{k: b.get(k, "") for k in ("id", "name", "city", "gbfs")}
                     for b in cfg.get("bikes", []) if b.get("enabled", True)],
     })
+
+    if rt_report:
+        prev_report = {}
+        rp = args.out / "realtime-report.json"
+        if rp.exists():
+            try:
+                prev_report = json.loads(rp.read_text("utf-8")).get("networks", {})
+            except ValueError:
+                pass
+        write_json(rp, {"generated_at": now, "networks": {**prev_report, **rt_report}})
 
     total = sum(f.stat().st_size for f in args.out.rglob("*.json"))
     log(f"{len(ordered)} réseaux publiés, {total / 1e6:.1f} Mo de JSON")

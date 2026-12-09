@@ -46,6 +46,20 @@ GitHub Pages les sert compressés (gzip), le poids réel transféré est environ
   par région puis par nom.
 - `city` : texte libre (ville, zone ou type de service), peut être vide.
 - `feed` : nom de la source dans `sources.toml` (plusieurs réseaux peuvent venir d'un même agrégat).
+- `realtime` (optionnel) : flux GTFS-RT (protobuf) du réseau, vérifiés chaque nuit :
+  ```json
+  "realtime": {
+    "alerts": "https://…",                      // ServiceAlerts : une URL
+    "vehicles": "https://…" | ["https://…", …], // VehiclePositions : une URL ou une liste
+    "trip_updates": "https://…" | [ … ],        // TripUpdates : idem
+    "cors": {"alerts": true, "vehicles": false, "trip_updates": true}
+  }
+  ```
+  Seuls les flux joignables dont les `route_id` / `trip_id` / `stop_id` existent dans ce réseau sont
+  publiés (ils correspondent donc aux `id` de `routes.json` et aux `stop_ids` de `stops.json`).
+  `cors[k]` = `false` : le serveur n'autorise pas la lecture depuis un navigateur, il faut un relais.
+  Un flux peut être partagé par plusieurs réseaux d'un même agrégat (Atoumod) : filtrer par `route_id`.
+  Détail par flux (erreurs, flux écartés) : `realtime-report.json`.
 
 - `center`, `bbox` : ordre **[lon, lat]** (convention MapLibre / GeoJSON).
 - `feed_start` / `feed_end` : validité du GTFS source. Si `feed_end` est dépassée, afficher un avertissement.
