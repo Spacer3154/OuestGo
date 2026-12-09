@@ -1,0 +1,123 @@
+name: APK Android
+
+# Construit l'APK Android (PWA de docs/ emballée avec Capacitor).
+# - Pull request : build de contrôle, APK en artefact du run.
+# - Tag vX.Y.Z   : build + publication dans GitHub Releases.
+# - Manuel       : build, APK en artefact du run.
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - "android/**"
+      - "docs/**"
+      - "!docs/data/**"
+      - "package.json"
+      - "package-lock.json"
+      - "capacitor.config.json"
+      - ".github/workflows/android-release.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
+      - name: Version
+        id: v
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            NAME="${GITHUB_REF_NAME#v}"
+          else
+            NAME="$(node -p "require('./package.json').version")-dev.${GITHUB_RUN_NUMBER}"
+          fi
+          IFS=. read -r MA MI PA <<< "${NAME%%-*}"
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          echo "OUESTGO_VERSION_NAME=$NAME" >> "$GITHUB_ENV"
+          echo "OUESTGO_VERSION_CODE=$((MA * 10000 + MI * 100 + PA))" >> "$GITHUB_ENV"
+
+      - name: Dépendances et copie de la PWA
+        run: |
+          npm ci
+          npx cap sync android
+
+      - name: Keystore (si les secrets existent)
+        id: ks
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/ouestgo.jks"
+            echo "OUESTGO_KEYSTORE_FILE=$RUNNER_TEMP/ouestgo.jks" >> "$GITHUB_ENV"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Pas de keystore en secret : APK debug."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build
+        working-directory: android
+        env:
+          OUESTGO_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          OUESTGO_KEY_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          OUESTGO_KEY_ALIAS: ouestgo
+        run: |
+          chmod +x gradlew
+          if [ "${{ steps.ks.outputs.signed }}" = "true" ]; then
+            ./gradlew --no-daemon assembleRelease
+            SRC=app/build/outputs/apk/release/app-release.apk
+          else
+            ./gradlew --no-daemon assembleDebug
+            SRC=app/build/outputs/apk/debug/app-debug.apk
+          fi
+          mkdir -p "$RUNNER_TEMP/out"
+          cp "$SRC" "$RUNNER_TEMP/out/OuestGo-${{ steps.v.outputs.name }}.apk"
+          ls -la "$RUNNER_TEMP/out"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OuestGo-${{ steps.v.outputs.name }}
+          path: ${{ runner.temp }}/out/*.apk
+
+      - name: Publier la release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNED: ${{ steps.ks.outputs.signed }}
+        run: |
+          if [ "$SIGNED" = "true" ]; then
+            KIND="APK signée avec la clé du projet."
+          else
+            KIND="APK de debug (signature de développement)."
+          fi
+          cat > "$RUNNER_TEMP/notes.md" <<NOTES
+          Application Android OuestGo ${GITHUB_REF_NAME}. ${KIND}
+
+          Installation : téléchargez le fichier .apk ci-dessous depuis votre téléphone Android (8.0 ou plus),
+          ouvrez-le et autorisez l'installation depuis cette source si Android le demande.
+          NOTES
+          gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP"/out/*.apk \
+            --repo "$GITHUB_REPOSITORY" --title "OuestGo ${GITHUB_REF_NAME}" \
+            --notes-file "$RUNNER_TEMP/notes.md" \
+            || gh release upload "$GITHUB_REF_NAME" "$RUNNER_TEMP"/out/*.apk --repo "$GITHUB_REPOSITORY" --clobber

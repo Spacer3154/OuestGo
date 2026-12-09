@@ -2,7 +2,11 @@
 // Format : voir docs/data/FORMAT.md (produit par le pipeline).
 // Tant que le pipeline n'a pas publié docs/data/networks.json,
 // l'app retombe sur le jeu d'exemple de docs/sample-data/.
-const DATA_ROOTS = ['data/', 'sample-data/'];
+// Dans l'APK Android (Capacitor), les données embarquées vieillissent :
+// on tente d'abord celles publiées chaque nuit sur GitHub Pages.
+const PAGES_DATA = 'https://spacer3154.github.io/OuestGo/data/';
+const isNative = !!globalThis.Capacitor?.isNativePlatform?.();
+const DATA_ROOTS = isNative ? [PAGES_DATA, 'data/', 'sample-data/'] : ['data/', 'sample-data/'];
 
 let root = null;
 const cache = new Map();

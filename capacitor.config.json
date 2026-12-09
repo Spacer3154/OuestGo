@@ -1,0 +1,8 @@
+{
+  "appId": "io.github.spacer3154.ouestgo",
+  "appName": "OuestGo",
+  "webDir": "docs",
+  "android": {
+    "backgroundColor": "#05152f"
+  }
+}

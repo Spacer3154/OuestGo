@@ -1,6 +1,6 @@
 // Service Worker OuestGo : coquille de l'app en cache, données réseau et carte disponibles hors-ligne.
 // Pensez à incrémenter VERSION à chaque modification des fichiers de la coquille.
-const VERSION = 'v1';
+const VERSION = 'v2';
 const SHELL_CACHE = `ouestgo-shell-${VERSION}`;
 const DATA_CACHE = 'ouestgo-data';
 const MAP_CACHE = 'ouestgo-map';
@@ -47,6 +47,12 @@ self.addEventListener('fetch', (event) => {
     // Style et TileJSON : réseau d'abord, pour suivre les mises à jour d'OpenFreeMap.
     const immutable = /\.(pbf|png|webp)$/.test(url.pathname) || url.pathname.startsWith('/sprites/');
     event.respondWith(immutable ? cacheFirst(req, MAP_CACHE, MAP_CACHE_MAX) : networkFirst(req, MAP_CACHE));
+    return;
+  }
+
+  // App Android : données fraîches lues sur GitHub Pages, gardées pour le hors-ligne.
+  if (url.hostname === 'spacer3154.github.io' && url.pathname.includes('/data/')) {
+    event.respondWith(networkFirst(req, DATA_CACHE));
     return;
   }
 

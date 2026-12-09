@@ -196,6 +196,7 @@ async function renderFavorites() {
         $('favorites').hidden = true;
         $('fav-toggle').setAttribute('aria-expanded', 'false');
         if (stop) openStop(stop, { fly: true });
+        else if (f.networkId && f.networkId !== state.network?.id) switchNetwork(f.networkId);
         else map.easeTo({ center: [f.lon, f.lat], zoom: 15 });
       };
       item.addEventListener('click', go);
@@ -203,6 +204,29 @@ async function renderFavorites() {
       return item;
     }),
   );
+}
+
+// ---------- Réseaux ----------
+async function switchNetwork(id) {
+  await setSetting('network', id);
+  location.reload();
+}
+
+function setupNetworkPicker(index, current) {
+  const select = $('network');
+  const nets = [...index.networks].sort((a, b) => (a.city || a.name).localeCompare(b.city || b.name, 'fr'));
+  if (nets.length < 2) return;
+  select.replaceChildren(
+    ...nets.map((n) => {
+      const o = document.createElement('option');
+      o.value = n.id;
+      o.textContent = n.city && n.city !== n.name ? `${n.name} (${n.city})` : n.name;
+      o.selected = n.id === current.id;
+      return o;
+    }),
+  );
+  select.hidden = false;
+  select.addEventListener('change', () => switchNetwork(select.value));
 }
 
 // ---------- Recherche ----------
@@ -298,6 +322,7 @@ async function main() {
   state.network = await loadNetwork(meta);
   state.calendar = await loadCalendar(meta).catch(() => null);
   await setSetting('network', meta.id);
+  setupNetworkPicker(index, meta);
 
   if (index.sample) {
     const b = $('sample-banner');
