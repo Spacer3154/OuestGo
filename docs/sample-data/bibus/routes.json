@@ -1,0 +1,26 @@
+[
+ {
+  "id": "A",
+  "short_name": "A",
+  "long_name": "Porte de Plouzané – Porte de Gouesnou / Porte de Guipavas",
+  "type": 0,
+  "color": "#D6001C",
+  "text_color": "#FFFFFF"
+ },
+ {
+  "id": "TELE",
+  "short_name": "Téléphérique",
+  "long_name": "Jean Moulin – Ateliers des Capucins",
+  "type": 6,
+  "color": "#6E2C8F",
+  "text_color": "#FFFFFF"
+ },
+ {
+  "id": "1",
+  "short_name": "1",
+  "long_name": "Gare – Port de commerce (exemple)",
+  "type": 3,
+  "color": "#0072BC",
+  "text_color": "#FFFFFF"
+ }
+]

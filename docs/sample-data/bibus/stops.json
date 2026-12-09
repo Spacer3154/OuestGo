@@ -1,0 +1,138 @@
+[
+ {
+  "id": "PPLOU",
+  "name": "Porte de Plouzané",
+  "lat": 48.3797,
+  "lon": -4.5452,
+  "routes": [
+   "A"
+  ]
+ },
+ {
+  "id": "RECOU",
+  "name": "Recouvrance",
+  "lat": 48.385,
+  "lon": -4.5,
+  "routes": [
+   "A"
+  ]
+ },
+ {
+  "id": "CHATE",
+  "name": "Château",
+  "lat": 48.3832,
+  "lon": -4.4945,
+  "routes": [
+   "A"
+  ]
+ },
+ {
+  "id": "SIAM",
+  "name": "Siam",
+  "lat": 48.3865,
+  "lon": -4.491,
+  "routes": [
+   "A"
+  ]
+ },
+ {
+  "id": "LIBER",
+  "name": "Liberté",
+  "lat": 48.39,
+  "lon": -4.4858,
+  "routes": [
+   "A",
+   "1"
+  ]
+ },
+ {
+  "id": "STMAR",
+  "name": "Saint-Martin",
+  "lat": 48.3935,
+  "lon": -4.482,
+  "routes": [
+   "A"
+  ]
+ },
+ {
+  "id": "OCTRO",
+  "name": "Octroi",
+  "lat": 48.3975,
+  "lon": -4.479,
+  "routes": [
+   "A"
+  ]
+ },
+ {
+  "id": "PROUG",
+  "name": "Pilier Rouge",
+  "lat": 48.401,
+  "lon": -4.476,
+  "routes": [
+   "A"
+  ]
+ },
+ {
+  "id": "STRAS",
+  "name": "Place de Strasbourg",
+  "lat": 48.406,
+  "lon": -4.4655,
+  "routes": [
+   "A"
+  ]
+ },
+ {
+  "id": "PGOUE",
+  "name": "Porte de Gouesnou",
+  "lat": 48.438,
+  "lon": -4.462,
+  "routes": [
+   "A"
+  ]
+ },
+ {
+  "id": "PGUIP",
+  "name": "Porte de Guipavas",
+  "lat": 48.4165,
+  "lon": -4.43,
+  "routes": [
+   "A"
+  ]
+ },
+ {
+  "id": "JMOUL",
+  "name": "Jean Moulin",
+  "lat": 48.3838,
+  "lon": -4.4965,
+  "routes": [
+   "TELE"
+  ]
+ },
+ {
+  "id": "CAPUC",
+  "name": "Ateliers des Capucins",
+  "lat": 48.388,
+  "lon": -4.505,
+  "routes": [
+   "TELE"
+  ]
+ },
+ {
+  "id": "GARE",
+  "name": "Gare",
+  "lat": 48.388,
+  "lon": -4.4795,
+  "routes": [
+   "1"
+  ]
+ },
+ {
+  "id": "PCOMM",
+  "name": "Port de commerce",
+  "lat": 48.383,
+  "lon": -4.48,
+  "routes": [
+   "1"
+  ]
+ }
+]
