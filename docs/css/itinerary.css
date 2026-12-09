@@ -1,0 +1,91 @@
+/* Écran Itinéraire (docs/js/itinerary.js). Variables de app.css si présentes, sinon valeurs par défaut. */
+.itin {
+  --itin-navy: var(--brand, #14275a);
+  --itin-accent: var(--accent, #5be38f);
+  --itin-bg: var(--bg, #fff);
+  --itin-fg: var(--fg, #0b1526);
+  --itin-muted: var(--muted, #5b6b80);
+  --itin-line: var(--line, #e3e8ef);
+  display: flex; flex-direction: column; height: 100%; min-height: 0;
+  background: var(--itin-bg); color: var(--itin-fg);
+  font: inherit;
+}
+.itin button { font: inherit; cursor: pointer; }
+.itin-head { background: var(--itin-navy); color: #fff; padding: 12px 16px 16px; display: grid; gap: 10px; }
+.itin-title { display: flex; align-items: center; gap: 8px; }
+.itin-title h1 { margin: 0; font-size: 1.45rem; color: var(--itin-accent); }
+.itin-icon { border: 1.5px solid rgba(255,255,255,.7); background: transparent; color: #fff; width: 40px; height: 40px;
+  border-radius: 10px; font-size: 1.3rem; line-height: 1; flex: none; }
+.itin-fields { display: flex; align-items: center; gap: 10px; }
+.itin-dots { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.itin-dots span { display: block; }
+.dot-from { width: 10px; height: 10px; border-radius: 50%; background: var(--itin-accent); }
+.dot-line { width: 2px; height: 26px; background: rgba(255,255,255,.5); }
+.dot-to { width: 10px; height: 10px; border-radius: 2px; background: #fff; }
+.itin-inputs { flex: 1; display: grid; gap: 8px; min-width: 0; }
+.itin-input { width: 100%; padding: 12px 14px; border-radius: 10px; border: 0; font-size: 1rem;
+  background: #fff; color: #0b1526; }
+.itin-input:focus { outline: 3px solid var(--itin-accent); }
+.itin-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: .92rem; }
+.itin-when { border-radius: 8px; border: 0; padding: 6px 8px; font: inherit; background: rgba(255,255,255,.12); color: #fff; color-scheme: dark; }
+.itin-now { background: transparent; border: 1.5px solid rgba(255,255,255,.6); color: #fff; border-radius: 999px; padding: 5px 12px; }
+.itin-go { background: var(--itin-accent); color: #0b1526; border: 0; border-radius: 999px; padding: 12px 18px; font-weight: 700; font-size: 1rem; }
+.itin-body { flex: 1; overflow-y: auto; min-height: 0; padding-bottom: 24px; -webkit-overflow-scrolling: touch; }
+.itin-status { margin: 12px 16px; color: var(--itin-muted); }
+.itin-status:empty { display: none; }
+
+.itin-suggest { list-style: none; margin: 0; padding: 0; }
+.itin-suggest li[data-pick] { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--itin-line); cursor: pointer; }
+.itin-suggest li[data-pick]:hover, .itin-suggest li[data-pick]:focus { background: rgba(91, 227, 143, .12); }
+.itin-sicon { width: 28px; text-align: center; font-size: 1.15rem; flex: none; }
+.itin-stext { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.itin-stext strong { font-weight: 600; }
+.itin-stext small { color: var(--itin-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.itin-sbadges { display: flex; gap: 3px; flex-wrap: wrap; justify-content: flex-end; max-width: 40%; }
+.itin-snote { padding: 12px 16px; color: var(--itin-muted); font-size: .9rem; }
+
+.itin-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 26px; height: 24px; padding: 0 6px;
+  border-radius: 6px; font-weight: 800; font-size: .85rem; white-space: nowrap; }
+
+.itin-results { display: grid; gap: 10px; padding: 12px 12px 0; }
+.itin-card { display: grid; gap: 8px; text-align: left; width: 100%; padding: 14px 16px; border-radius: 14px;
+  border: 1px solid var(--itin-line); background: var(--itin-bg); color: inherit; box-shadow: 0 2px 8px rgba(5,21,47,.06); }
+.itin-card.itin-first { border-color: var(--itin-accent); box-shadow: 0 0 0 1px var(--itin-accent); }
+.itin-card-top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.itin-times { font-weight: 800; font-size: 1.15rem; }
+.itin-dur { font-weight: 700; color: var(--itin-navy); white-space: nowrap; }
+@media (prefers-color-scheme: dark) { .itin-dur { color: var(--itin-accent); } }
+.itin-legs { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.itin-mode { display: inline-flex; align-items: center; gap: 3px; }
+.itin-micon { font-size: 1.05rem; }
+.itin-walk { display: inline-flex; align-items: flex-end; font-size: 1.05rem; }
+.itin-walk small { font-size: .7rem; color: var(--itin-muted); }
+.itin-chev { color: var(--itin-muted); }
+.itin-card-bottom { color: var(--itin-muted); font-size: .88rem; }
+.itin-more, .itin-back { justify-self: center; background: transparent; border: 1.5px solid var(--itin-line); color: inherit; border-radius: 999px; padding: 8px 16px; }
+
+.itin-actions { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.itin-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding: 4px 4px 0; }
+.itin-summary small { width: 100%; color: var(--itin-muted); }
+.itin-steps { list-style: none; margin: 4px 0 0; padding: 0; }
+.itin-step { position: relative; display: grid; grid-template-columns: 52px 1fr; gap: 12px; padding: 10px 4px 10px 0; }
+.itin-step-time { font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; }
+.itin-step > div { position: relative; padding-left: 20px; display: grid; gap: 6px; }
+.itin-step > div::before { content: ""; position: absolute; left: 4px; top: 4px; bottom: -14px; width: 4px; border-radius: 2px; background: var(--itin-line); }
+.itin-step-dest > div::before { display: none; }
+.itin-step-end > div::after { content: ""; position: absolute; left: -1px; top: 3px; width: 14px; height: 14px; border-radius: 50%; background: #22c55e; border: 2px solid var(--itin-bg); }
+.itin-step-dest > div::after { background: #0b1526; border-radius: 3px; }
+.itin-step-walk > div::before { background: repeating-linear-gradient(to bottom, var(--itin-muted) 0 4px, transparent 4px 9px); width: 3px; left: 5px; }
+.itin-step-walk small, .itin-inner, .itin-ride-head small { color: var(--itin-muted); display: block; }
+.itin-step-ride > div::before { background: var(--line, #5b6b80); width: 6px; left: 3px; }
+.itin-ride-head { display: flex; align-items: center; gap: 8px; }
+.itin-ride-head > span:last-child { display: flex; flex-direction: column; }
+.itin-board, .itin-alight { display: flex; gap: 8px; align-items: baseline; }
+.itin-alight span { font-weight: 700; font-variant-numeric: tabular-nums; position: absolute; left: -64px; width: 52px; text-align: right; }
+.itin-inner summary { cursor: pointer; }
+.itin-inner ol { list-style: none; padding: 4px 0 0; margin: 0; display: grid; gap: 4px; }
+.itin-inner ol span { font-variant-numeric: tabular-nums; }
+.itin-wait { justify-self: start; font-size: .8rem; font-weight: 700; padding: 2px 8px; border-radius: 999px; }
+.itin-wait-ok { background: #dcfce7; color: #166534; }
+.itin-wait-warn { background: #ffedd5; color: #9a3412; }
+.itin-wait-risk { background: #fee2e2; color: #991b1b; }

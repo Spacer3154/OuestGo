@@ -30,6 +30,9 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from timetable import write_timetable  # noqa: E402
+
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CONFIG = ROOT / "pipeline" / "sources.toml"
 DEFAULT_OUT = ROOT / "docs" / "data"
@@ -467,6 +470,9 @@ def build_network(net: dict, src: SourceData, settings: dict, out_dir: Path, sou
             "d": [list(r) for r in rows_sorted],
         })
 
+    # timetable.json (+ shapes.json) : courses pour le calcul d'itinéraire et les fiches ligne
+    tt = write_timetable(tmp, g, per_trip, trips, gmap, published, [s["id"] for s in stops_out], cal, stops)
+
     final = out_dir
     if final.exists():
         shutil.rmtree(final)
@@ -491,6 +497,8 @@ def build_network(net: dict, src: SourceData, settings: dict, out_dir: Path, sou
             "routes": f"{nid}/routes.json",
             "calendar": f"{nid}/calendar.json",
             "departures": f"{nid}/departures/",
+            "timetable": f"{nid}/timetable.json",
+            **({"shapes": f"{nid}/shapes.json"} if tt["shapes"] else {}),
         },
         "feed_start": fs,
         "feed_end": fe,

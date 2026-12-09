@@ -121,6 +121,27 @@ class BuildTest(unittest.TestCase):
         # terminus : pas de départ
         self.assertFalse((self.out / "bzh/departures/PORT_9.json").exists())
 
+    def test_timetable(self):
+        idx = self.load("networks.json")
+        self.assertEqual(next(n for n in idx["networks"] if n["id"] == "bzh")["files"]["timetable"], "bzh/timetable.json")
+        order = [s["id"] for s in self.load("bzh/stops.json")]
+        tt = self.load("bzh/timetable.json")
+        by_route = {p["route"]: p for p in tt["patterns"]}
+        self.assertEqual(set(by_route), {"R10", "R2"})
+        p = by_route["R10"]
+        self.assertEqual([order[i] for i in p["stops"]], ["GARE", "PORT", "PORT_9"])
+        self.assertEqual(p["headsign"], "Port")
+        self.assertEqual(p["offsets"], [[0, 10, 40]])
+        self.assertEqual(p["trips"], [[480, tt["services"].index("WK"), 0]])
+        never = tt["services"].index("NEVER")
+        self.assertEqual(tt["dates"][(TODAY + timedelta(days=3)).isoformat()].count(never), 1)
+        self.assertEqual(by_route["R2"]["trips"][0][0], 1505)
+
+    def test_polyline(self):
+        import timetable
+        self.assertEqual(timetable._encode_polyline([(38.5, -120.2), (40.7, -120.95), (43.252, -126.453)]),
+                         "_p~iF~ps|U_ulLnnqC_mqNvxq`@")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,591 @@
+// Écran « Itinéraire » : recherche départ/arrivée, calcul (raptor.js) et affichage des trajets.
+//
+// Utilisation (depuis app.js) :
+//   import { openItinerary } from './itinerary.js';
+//   const view = await openItinerary(container, ctx);   // view.close() pour nettoyer la carte
+// ctx (tout est optionnel) :
+//   nets      : { index, searchStops(q) -> [{net, stop}] }   (index = networks.json ou sa liste)
+//   map       : carte MapLibre, où le trajet est dessiné (sources et couches préfixées « itin- »)
+//   showMap() : affiche l'écran carte (bouton « Voir sur la carte »)
+//   position  : { lat, lon } connue de l'app
+//   close()   : bouton retour géré par l'app
+//   from, to  : { net, stop } pour préremplir (ex. bouton « Y aller » d'une fiche arrêt)
+
+import { loadNetworks, loadFile, normalize } from './data.js';
+import { buildGraph, plan, nearbyStops, distanceM, walkMinutes, fmtTime, TRANSFER_RADIUS_M } from './raptor.js';
+import { geocode } from './geocode.js';
+import { getSetting, setSetting } from './db.js';
+
+const RECENT_KEY = 'itinerary-recent';
+const MODE = { 0: 'Tram', 1: 'Métro', 2: 'Train', 3: 'Bus', 4: 'Bateau', 5: 'Tram', 6: 'Téléphérique', 7: 'Funiculaire', 11: 'Trolley', 12: 'Monorail' };
+const ICON = { 0: '🚊', 1: '🚇', 2: '🚆', 3: '🚌', 4: '⛴️', 5: '🚋', 6: '🚡', 7: '🚞', 11: '🚎', 12: '🚝' };
+const LAYERS = ['itin-walk', 'itin-casing', 'itin-line', 'itin-points', 'itin-ends'];
+
+// ---------------------------------------------------------------- petits utilitaires DOM
+
+function h(tag, attrs = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === 'class') el.className = v;
+    else if (k === 'style') Object.assign(el.style, v);
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of children.flat()) if (c != null && c !== false) el.append(c instanceof Node ? c : String(c));
+  return el;
+}
+
+function badge(route) {
+  return h('span', {
+    class: 'itin-badge',
+    title: route?.long_name || '',
+    style: { background: route?.color || '#5b6b80', color: route?.text_color || '#fff' },
+  }, route?.short_name || route?.long_name || '?');
+}
+
+const duration = (min) => (min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, '0')}`);
+const timeLabel = (min) => fmtTime(min) + (min >= 1440 ? ' (+1 j)' : min < 0 ? ' (veille)' : '');
+const distLabel = (m) => (m < 1000 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toFixed(1).replace('.', ',')} km`);
+
+function ensureCss() {
+  if (document.getElementById('itinerary-css')) return;
+  document.head.append(h('link', { id: 'itinerary-css', rel: 'stylesheet', href: new URL('../css/itinerary.css', import.meta.url).href }));
+}
+
+function decodePolyline(str) {
+  const pts = [];
+  let i = 0;
+  let lat = 0;
+  let lon = 0;
+  while (i < str.length) {
+    for (const which of [0, 1]) {
+      let shift = 0;
+      let result = 0;
+      let b;
+      do {
+        b = str.charCodeAt(i++) - 63;
+        result |= (b & 0x1f) << shift;
+        shift += 5;
+      } while (b >= 0x20);
+      const d = result & 1 ? ~(result >> 1) : result >> 1;
+      if (which === 0) lat += d; else lon += d;
+    }
+    pts.push([lon / 1e5, lat / 1e5]);
+  }
+  return pts;
+}
+
+// ---------------------------------------------------------------- données
+
+const netCache = new Map(); // id -> Promise<réseau chargé>
+const graphCache = new Map(); // ids triés -> graphe
+
+function loadNet(meta) {
+  if (!netCache.has(meta.id)) {
+    const p = (async () => {
+      if (!meta.files?.timetable) return null;
+      const [stops, routes, timetable] = await Promise.all([
+        loadFile(meta.files.stops), loadFile(meta.files.routes), loadFile(meta.files.timetable),
+      ]);
+      return { ...meta, meta, stops, routes, routesById: new Map(routes.map((r) => [r.id, r])), timetable };
+    })().catch((e) => { netCache.delete(meta.id); throw e; });
+    netCache.set(meta.id, p);
+  }
+  return netCache.get(meta.id);
+}
+
+async function loadShapes(net) {
+  if (!net.meta.files?.shapes) return null;
+  if (!net.shapes) net.shapes = loadFile(net.meta.files.shapes).catch(() => null);
+  return net.shapes;
+}
+
+const inBox = (b, p, m = 0.02) => b && p.lon >= b[0] - m && p.lon <= b[2] + m && p.lat >= b[1] - m && p.lat <= b[3] + m;
+
+// ---------------------------------------------------------------- vue
+
+class ItineraryView {
+  constructor(container, ctx) {
+    this.c = container;
+    this.ctx = ctx;
+    this.from = null;
+    this.to = null;
+    this.results = [];
+    this.graph = null;
+    this.searchAbort = null;
+    this.mapDrawn = false;
+  }
+
+  async networks() {
+    const ix = this.ctx.nets?.index;
+    const list = Array.isArray(ix) ? ix : ix?.networks;
+    if (list?.length) return list;
+    if (!this.index) this.index = loadNetworks();
+    return (await this.index).networks;
+  }
+
+  // ---------- écran 1 : formulaire
+  render() {
+    this.fromInput = h('input', { type: 'search', class: 'itin-input', placeholder: 'Départ : arrêt, adresse, lieu…', autocomplete: 'off', 'aria-label': 'Départ' });
+    this.toInput = h('input', { type: 'search', class: 'itin-input', placeholder: 'Arrivée : arrêt, adresse, lieu…', autocomplete: 'off', 'aria-label': 'Arrivée' });
+    const now = new Date();
+    now.setSeconds(0, 0);
+    const local = new Date(now - now.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+    this.when = h('input', { type: 'datetime-local', class: 'itin-when', value: local, 'aria-label': 'Date et heure de départ' });
+    this.suggest = h('ul', { class: 'itin-suggest', role: 'listbox', hidden: true });
+    this.status = h('p', { class: 'itin-status', role: 'status' });
+    this.list = h('div', { class: 'itin-results' });
+
+    const back = this.ctx.close ? h('button', { class: 'itin-icon', type: 'button', 'aria-label': 'Retour', onclick: () => this.ctx.close() }, '‹') : null;
+    this.header = h('div', { class: 'itin-head' },
+      h('div', { class: 'itin-title' }, back, h('h1', {}, 'Itinéraire')),
+      h('div', { class: 'itin-fields' },
+        h('div', { class: 'itin-dots', 'aria-hidden': 'true' }, h('span', { class: 'dot-from' }), h('span', { class: 'dot-line' }), h('span', { class: 'dot-to' })),
+        h('div', { class: 'itin-inputs' }, this.fromInput, this.toInput),
+        h('button', { class: 'itin-icon itin-swap', type: 'button', 'aria-label': 'Inverser départ et arrivée', onclick: () => this.swap() }, '⇅'),
+      ),
+      h('div', { class: 'itin-row' },
+        h('label', { class: 'itin-when-label' }, 'Partir le ', this.when),
+        h('button', { class: 'itin-now', type: 'button', onclick: () => { const n = new Date(); this.when.value = new Date(n - n.getTimezoneOffset() * 60000).toISOString().slice(0, 16); this.search(); } }, 'Maintenant'),
+      ),
+      h('button', { class: 'itin-go', type: 'button', onclick: () => this.search() }, 'Rechercher'),
+    );
+    this.body = h('div', { class: 'itin-body' }, this.suggest, this.status, this.list);
+    this.c.replaceChildren(h('div', { class: 'itin' }, this.header, this.body));
+
+    for (const [input, which] of [[this.fromInput, 'from'], [this.toInput, 'to']]) {
+      input.addEventListener('focus', () => this.showSuggestions(input, which));
+      input.addEventListener('input', () => {
+        this[which] = null;
+        this.showSuggestions(input, which);
+      });
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          const first = this.suggest.querySelector('li[data-pick]');
+          if (first) first.dispatchEvent(new Event('pick'));
+        } else if (e.key === 'Escape') this.suggest.hidden = true;
+      });
+      input.addEventListener('blur', () => setTimeout(() => {
+        if (!this.c.contains(document.activeElement) || !document.activeElement?.classList.contains('itin-input')) {
+          this.suggest.hidden = true;
+          this.list.hidden = false;
+        }
+      }, 150));
+    }
+    this.when.addEventListener('change', () => this.from && this.to && this.search());
+  }
+
+  setPlace(which, place) {
+    this[which] = place;
+    (which === 'from' ? this.fromInput : this.toInput).value = place ? place.label : '';
+  }
+
+  swap() {
+    const [f, t] = [this.from, this.to];
+    this.setPlace('from', t);
+    this.setPlace('to', f);
+    if (this.from && this.to) this.search();
+  }
+
+  // ---------- suggestions
+  async showSuggestions(input, which) {
+    const q = input.value.trim();
+    const items = [];
+    const pick = (place) => {
+      this.setPlace(which, place);
+      this.suggest.hidden = true;
+      this.list.hidden = false;
+      if (which === 'from' && !this.to) this.toInput.focus();
+      else if (this.from && this.to) { input.blur(); this.search(); }
+    };
+    const row = (icon, label, detail, place, extra = null) => {
+      const li = h('li', { 'data-pick': '', role: 'option', tabindex: '-1' },
+        h('span', { class: 'itin-sicon' }, icon),
+        h('span', { class: 'itin-stext' }, h('strong', {}, label), detail ? h('small', {}, detail) : null),
+        extra);
+      li.addEventListener('mousedown', (e) => { e.preventDefault(); pick(place()); });
+      li.addEventListener('pick', () => pick(place()));
+      return li;
+    };
+
+    if (!q) {
+      if ('geolocation' in navigator || this.ctx.position) {
+        items.push(row('◎', 'Ma position', 'Position GPS actuelle', () => ({ kind: 'position', label: 'Ma position', pending: true })));
+      }
+      const recent = (await getSetting(RECENT_KEY).catch(() => null)) || [];
+      for (const r of recent.slice(0, 6)) items.push(row(r.kind === 'stop' ? '🚏' : '🕘', r.label, r.detail, () => r));
+      this.renderSuggest(items);
+      return;
+    }
+
+    // arrêts (tous réseaux)
+    const stops = await this.searchStops(q);
+    if (input.value.trim() !== q) return;
+    for (const { net, stop } of stops.slice(0, 8)) {
+      const routes = net.routesById ? (stop.routes || []).slice(0, 5).map((id) => badge(net.routesById.get(id))) : [];
+      items.push(row('🚏', stop.name, `Arrêt · ${net.name}${net.city && net.city !== net.name ? ` (${net.city})` : ''}`,
+        () => ({ kind: 'stop', label: stop.name, detail: `Arrêt · ${net.name}`, lat: stop.lat, lon: stop.lon, netId: net.id, stopId: stop.id }),
+        h('span', { class: 'itin-sbadges' }, routes)));
+    }
+    this.renderSuggest(items, q.length >= 3 ? 'Recherche des adresses…' : null);
+
+    // adresses (après une courte pause de frappe)
+    clearTimeout(this.geoTimer);
+    if (q.length < 3) return;
+    this.geoTimer = setTimeout(async () => {
+      this.searchAbort?.abort();
+      this.searchAbort = new AbortController();
+      let addrs = [];
+      try {
+        addrs = await geocode(q, this.from || this.ctx.position || null, this.searchAbort.signal);
+      } catch { /* hors-ligne ou service indisponible */ }
+      if (input.value.trim() !== q) return;
+      for (const a of addrs) items.push(row('📍', a.label, a.detail, () => ({ ...a })));
+      this.renderSuggest(items, addrs.length || stops.length ? null : (navigator.onLine ? 'Aucun résultat' : 'Hors-ligne : seuls les arrêts sont proposés'));
+    }, 300);
+  }
+
+  renderSuggest(items, note = null) {
+    this.suggest.replaceChildren(...items, ...(note ? [h('li', { class: 'itin-snote' }, note)] : []));
+    this.suggest.hidden = false;
+    this.list.hidden = true;
+  }
+
+  async searchStops(q) {
+    if (this.ctx.nets?.searchStops) {
+      try {
+        const r = await this.ctx.nets.searchStops(q);
+        return (r || []).map(({ net, stop }) => ({ net, stop }));
+      } catch { /* repli ci-dessous */ }
+    }
+    // Repli autonome : recherche dans les arrêts des réseaux déjà chargés pour l'itinéraire
+    // (ou de tous les réseaux si aucun ne l'est encore).
+    const metas = await this.networks();
+    if (!this.allStops) {
+      this.allStops = Promise.all(metas.map(async (m) => {
+        try {
+          const [stops, routes] = await Promise.all([loadFile(m.files.stops), loadFile(m.files.routes)]);
+          const net = { ...m, routesById: new Map(routes.map((r) => [r.id, r])) };
+          return stops.map((stop) => ({ net, stop, n: normalize(stop.name) }));
+        } catch { return []; }
+      })).then((l) => l.flat());
+    }
+    const all = await this.allStops;
+    const nq = normalize(q);
+    const rank = (n) => (n === nq ? 0 : n.startsWith(nq) ? 1 : 2);
+    return all.filter((x) => x.n.includes(nq)).sort((a, b) => rank(a.n) - rank(b.n) || a.n.length - b.n.length).slice(0, 12);
+  }
+
+  async remember(place) {
+    if (place.kind === 'position') return;
+    const recent = ((await getSetting(RECENT_KEY).catch(() => null)) || []).filter((r) => r.label !== place.label);
+    recent.unshift({ kind: place.kind, label: place.label, detail: place.detail, lat: place.lat, lon: place.lon, netId: place.netId, stopId: place.stopId });
+    await setSetting(RECENT_KEY, recent.slice(0, 10)).catch(() => {});
+  }
+
+  async resolvePosition(place) {
+    if (!place?.pending) return place;
+    const p = this.ctx.position;
+    if (p) return { ...place, lat: p.lat, lon: p.lon, pending: false };
+    const pos = await new Promise((resolve, reject) => navigator.geolocation.getCurrentPosition(resolve, reject, { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 }));
+    return { ...place, lat: pos.coords.latitude, lon: pos.coords.longitude, pending: false };
+  }
+
+  // ---------- calcul
+  async search() {
+    this.suggest.hidden = true;
+    this.list.hidden = false;
+    if (!this.from || !this.to) {
+      this.status.textContent = 'Choisissez un départ et une arrivée.';
+      return;
+    }
+    const token = (this.token = {});
+    this.list.replaceChildren();
+    this.status.textContent = 'Calcul en cours…';
+    try {
+      this.from = await this.resolvePosition(this.from);
+      this.to = await this.resolvePosition(this.to);
+    } catch {
+      this.status.textContent = 'Position GPS indisponible : autorisez la localisation ou choisissez un arrêt.';
+      return;
+    }
+    this.remember(this.from);
+    this.remember(this.to);
+    const { from, to } = this;
+
+    // réseaux couvrant le départ ou l'arrivée (urbains + régionaux + SNCF)
+    const metas = (await this.networks()).filter((m) => m.files?.timetable
+      && (inBox(m.bbox, from) || inBox(m.bbox, to) || m.id === from.netId || m.id === to.netId));
+    if (!metas.length) {
+      const any = (await this.networks()).some((m) => m.files?.timetable);
+      this.status.textContent = any
+        ? 'Aucun réseau de WestGo ne dessert ce secteur.'
+        : 'Les données d\'itinéraire ne sont pas encore publiées. Elles arrivent avec la prochaine mise à jour nocturne.';
+      return;
+    }
+    const key = metas.map((m) => `${m.id}@${m.updated_at || ''}`).sort().join(',');
+    let graph = graphCache.get(key);
+    if (!graph) {
+      this.status.textContent = `Chargement des horaires (${metas.length} réseau${metas.length > 1 ? 'x' : ''})…`;
+      const nets = (await Promise.all(metas.map((m) => loadNet(m).catch(() => null)))).filter(Boolean);
+      if (token !== this.token) return;
+      if (!nets.length) {
+        this.status.textContent = 'Horaires indisponibles hors-ligne pour ce secteur. Réessayez avec une connexion.';
+        return;
+      }
+      graph = buildGraph(nets);
+      graphCache.clear();
+      graphCache.set(key, graph);
+    }
+    this.graph = graph;
+
+    const ends = (place) => {
+      let list;
+      if (place.kind === 'stop') {
+        const s = graph.stops.find((x) => x.net.id === place.netId && x.stop.id === place.stopId);
+        list = nearbyStops(graph, place.lat, place.lon, TRANSFER_RADIUS_M, 30);
+        if (s) list = [{ stop: s.i, walk: 0, dist: 0 }, ...list.filter((x) => x.stop !== s.i)];
+      } else {
+        list = nearbyStops(graph, place.lat, place.lon, 900, 40);
+        if (!list.length) list = nearbyStops(graph, place.lat, place.lon, 2500, 20);
+      }
+      return list;
+    };
+    const origins = ends(from);
+    const targets = ends(to);
+    const when = new Date(this.when.value || Date.now());
+    const day = new Date(when.getFullYear(), when.getMonth(), when.getDate());
+    const depMin = when.getHours() * 60 + when.getMinutes();
+    const direct = distanceM(from.lat, from.lon, to.lat, to.lon);
+
+    await new Promise((r) => setTimeout(r, 0)); // laisse le navigateur afficher « Calcul en cours »
+    let journeys = [];
+    if (origins.length && targets.length) {
+      journeys = plan(graph, { day, depMin, origins, targets, maxRounds: 6, horizon: 18 * 60 }, 5);
+    }
+    if (token !== this.token) return;
+    this.results = journeys;
+    this.day = day;
+    const walkOnly = direct <= 2500 ? { walk: walkMinutes(direct), dist: direct, depMin } : null;
+    this.renderResults(journeys, walkOnly, { origins, targets });
+  }
+
+  // ---------- écran 2 : résultats
+  renderResults(journeys, walkOnly, { origins, targets }) {
+    this.lastRender = [journeys, walkOnly, { origins, targets }];
+    const cards = journeys.map((j, i) => {
+      const parts = [];
+      j.legs.forEach((l, k) => {
+        if (k) parts.push(h('span', { class: 'itin-chev' }, '›'));
+        if (l.mode === 'walk') parts.push(h('span', { class: 'itin-walk' }, '🚶', l.minutes >= 3 ? h('small', {}, l.minutes) : null));
+        else parts.push(h('span', { class: 'itin-mode' }, h('span', { class: 'itin-micon', 'aria-label': MODE[l.route.type] || 'Bus' }, ICON[l.route.type] || '🚌'), badge(l.route)));
+      });
+      const firstRide = j.legs.find((l) => l.mode === 'transit');
+      const card = h('button', { class: 'itin-card', type: 'button', onclick: () => this.renderDetail(j) },
+        h('div', { class: 'itin-card-top' },
+          h('span', { class: 'itin-times' }, `${timeLabel(j.depMin)} → ${timeLabel(j.arrMin)}`),
+          h('span', { class: 'itin-dur' }, duration(j.arrMin - j.depMin))),
+        h('div', { class: 'itin-legs' }, parts),
+        h('div', { class: 'itin-card-bottom' },
+          firstRide ? `Départ ${fmtTime(firstRide.dep)} de ${this.graph.stops[firstRide.from].name}` : '',
+          ' · ', j.transfers === 0 ? 'Direct' : `${j.transfers} correspondance${j.transfers > 1 ? 's' : ''}`),
+      );
+      if (i === 0) card.classList.add('itin-first');
+      return card;
+    });
+    if (walkOnly && (!journeys.length || walkOnly.walk <= journeys[0].arrMin - walkOnly.depMin)) {
+      cards.unshift(h('div', { class: 'itin-card itin-card-walk' },
+        h('div', { class: 'itin-card-top' }, h('span', { class: 'itin-times' }, '🚶 À pied'), h('span', { class: 'itin-dur' }, duration(walkOnly.walk))),
+        h('div', { class: 'itin-card-bottom' }, `${distLabel(walkOnly.dist * 1.25)} environ`)));
+    }
+    this.list.replaceChildren(...cards);
+    if (journeys.length) {
+      this.status.textContent = '';
+      this.drawOnMap(journeys[0], { fit: false });
+    } else if (!origins.length) {
+      this.status.textContent = 'Aucun arrêt desservi près du départ.';
+    } else if (!targets.length) {
+      this.status.textContent = 'Aucun arrêt desservi près de l\'arrivée.';
+    } else {
+      this.status.textContent = 'Aucun trajet trouvé dans les prochaines heures. Essayez une autre heure ou un arrêt voisin.';
+    }
+    if (journeys.length) {
+      this.list.append(h('button', { class: 'itin-more', type: 'button', onclick: () => {
+        const last = journeys[journeys.length - 1];
+        const d = new Date(this.day);
+        d.setMinutes(last.depMin + 1);
+        this.when.value = new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+        this.search();
+      } }, 'Trajets suivants'));
+    }
+  }
+
+  // ---------- écran 3 : détail d'un trajet
+  renderDetail(j) {
+    const g = this.graph;
+    const stopName = (i) => (i == null ? null : g.stops[i].name);
+    const steps = [];
+    const fromLabel = this.from.label;
+    const toLabel = this.to.label;
+    j.legs.forEach((l, k) => {
+      if (l.mode === 'walk') {
+        const dest = l.to == null ? toLabel : stopName(l.to);
+        steps.push(h('li', { class: 'itin-step itin-step-walk' },
+          h('span', { class: 'itin-step-time' }, fmtTime(l.dep)),
+          h('div', {}, h('strong', {}, `Marcher jusqu'à ${dest}`), h('small', {}, `${walkMinutes(l.dist)} min · ${distLabel(l.dist * 1.25)}`))));
+        return;
+      }
+      // battement de correspondance (attente réelle, marche déduite) : vert ≥ 5 min, orange 2-4, rouge < 2
+      let wait = null;
+      let prevRide = -1;
+      for (let m = k - 1; m >= 0; m--) if (j.legs[m].mode === 'transit') { prevRide = m; break; }
+      if (prevRide >= 0) {
+        const walking = j.legs.slice(prevRide + 1, k).reduce((acc, w) => acc + walkMinutes(w.dist), 0);
+        const w = l.dep - j.legs[prevRide].arr - walking;
+        const cls = w >= 5 ? 'ok' : w >= 2 ? 'warn' : 'risk';
+        wait = h('span', { class: `itin-wait itin-wait-${cls}` }, w <= 0 ? 'Correspondance serrée' : `${w} min d'attente`);
+      }
+      const inner = l.stops.slice(1, -1);
+      const details = inner.length ? h('details', { class: 'itin-inner' },
+        h('summary', {}, `${inner.length} arrêt${inner.length > 1 ? 's' : ''} · ${duration(l.arr - l.dep)}`),
+        h('ol', {}, inner.map((s) => h('li', {}, h('span', {}, fmtTime(s.time)), ' ', stopName(s.stop))))) : h('small', { class: 'itin-inner' }, duration(l.arr - l.dep));
+      const color = l.route.color || '#5b6b80';
+      steps.push(h('li', { class: 'itin-step itin-step-ride', style: { '--line': color } },
+        h('span', { class: 'itin-step-time' }, fmtTime(l.dep)),
+        h('div', {},
+          wait,
+          h('div', { class: 'itin-ride-head' }, h('span', { class: 'itin-micon' }, ICON[l.route.type] || '🚌'), badge(l.route),
+            h('span', {}, h('small', {}, `${MODE[l.route.type] || 'Bus'} · ${l.net.name}`), h('strong', {}, `Direction ${l.headsign}`))),
+          h('div', { class: 'itin-board' }, h('strong', {}, `Monter à ${stopName(l.from)}`)),
+          details,
+          h('div', { class: 'itin-alight' }, h('span', {}, fmtTime(l.arr)), h('strong', {}, `Descendre à ${stopName(l.to)}`)))));
+    });
+    const actions = h('div', { class: 'itin-actions' },
+      h('button', { class: 'itin-back', type: 'button', onclick: () => this.backToResults() }, '‹ Autres trajets'),
+      this.ctx.map ? h('button', { class: 'itin-go itin-showmap', type: 'button', onclick: () => { this.drawOnMap(j, { fit: true }); this.ctx.showMap?.(); } }, 'Voir sur la carte') : null);
+    this.status.textContent = '';
+    this.list.replaceChildren(
+      actions,
+      h('div', { class: 'itin-summary' },
+        h('span', { class: 'itin-times' }, `${timeLabel(j.depMin)} → ${timeLabel(j.arrMin)}`),
+        h('span', { class: 'itin-dur' }, duration(j.arrMin - j.depMin)),
+        h('small', {}, j.transfers === 0 ? 'Direct' : `${j.transfers} correspondance${j.transfers > 1 ? 's' : ''}`, ' · horaires théoriques')),
+      h('ol', { class: 'itin-steps' },
+        h('li', { class: 'itin-step itin-step-end' }, h('span', { class: 'itin-step-time' }, fmtTime(j.depMin)), h('div', {}, h('strong', {}, fromLabel))),
+        steps,
+        h('li', { class: 'itin-step itin-step-end itin-step-dest' }, h('span', { class: 'itin-step-time' }, fmtTime(j.arrMin)), h('div', {}, h('strong', {}, toLabel)))),
+    );
+    this.body.scrollTop = 0;
+    this.drawOnMap(j, { fit: true });
+  }
+
+  backToResults() {
+    if (this.lastRender) this.renderResults(...this.lastRender);
+  }
+
+  // ---------- carte
+  async journeyGeoJSON(j) {
+    const g = this.graph;
+    const pt = (i) => [g.stops[i].lon, g.stops[i].lat];
+    const features = [];
+    const points = [];
+    for (const l of j.legs) {
+      if (l.mode === 'walk') {
+        const a = l.from == null ? [this.from.lon, this.from.lat] : pt(l.from);
+        const b = l.to == null ? [this.to.lon, this.to.lat] : pt(l.to);
+        features.push({ type: 'Feature', properties: { kind: 'walk' }, geometry: { type: 'LineString', coordinates: [a, b] } });
+        continue;
+      }
+      let coords = l.stops.map((s) => pt(s.stop));
+      const shapes = l.pattern.shape != null ? await loadShapes(l.net) : null;
+      const enc = shapes?.[l.pattern.shape];
+      if (enc) {
+        const line = decodePolyline(enc);
+        const nearest = (c, from) => {
+          let best = -1;
+          let bd = Infinity;
+          for (let i = from; i < line.length; i++) {
+            const d = (line[i][0] - c[0]) ** 2 + (line[i][1] - c[1]) ** 2;
+            if (d < bd) { bd = d; best = i; }
+          }
+          return best;
+        };
+        const a = nearest(coords[0], 0);
+        const b = nearest(coords[coords.length - 1], Math.max(a, 0));
+        if (a >= 0 && b > a) coords = [coords[0], ...line.slice(a, b + 1), coords[coords.length - 1]];
+      }
+      features.push({ type: 'Feature', properties: { kind: 'ride', color: l.route.color || '#5b6b80' }, geometry: { type: 'LineString', coordinates: coords } });
+      for (const i of [l.from, l.to]) {
+        points.push({ type: 'Feature', properties: { kind: 'stop', color: l.route.color || '#5b6b80', name: g.stops[i].name }, geometry: { type: 'Point', coordinates: pt(i) } });
+      }
+    }
+    points.push({ type: 'Feature', properties: { kind: 'from' }, geometry: { type: 'Point', coordinates: [this.from.lon, this.from.lat] } });
+    points.push({ type: 'Feature', properties: { kind: 'to' }, geometry: { type: 'Point', coordinates: [this.to.lon, this.to.lat] } });
+    return { lines: { type: 'FeatureCollection', features }, points: { type: 'FeatureCollection', features: points } };
+  }
+
+  async drawOnMap(j, { fit }) {
+    const map = this.ctx.map;
+    if (!map || !j) return;
+    const token = (this.drawToken = {});
+    const { lines, points } = await this.journeyGeoJSON(j);
+    if (token !== this.drawToken) return;
+    const apply = () => {
+      if (map.getSource('itin-lines')) {
+        map.getSource('itin-lines').setData(lines);
+        map.getSource('itin-points').setData(points);
+      } else {
+        map.addSource('itin-lines', { type: 'geojson', data: lines });
+        map.addSource('itin-points', { type: 'geojson', data: points });
+        map.addLayer({ id: 'itin-walk', type: 'line', source: 'itin-lines', filter: ['==', ['get', 'kind'], 'walk'],
+          layout: { 'line-cap': 'round' }, paint: { 'line-color': '#5b6b80', 'line-width': 4, 'line-dasharray': [0.2, 1.8] } });
+        map.addLayer({ id: 'itin-casing', type: 'line', source: 'itin-lines', filter: ['==', ['get', 'kind'], 'ride'],
+          layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#ffffff', 'line-width': 10 } });
+        map.addLayer({ id: 'itin-line', type: 'line', source: 'itin-lines', filter: ['==', ['get', 'kind'], 'ride'],
+          layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ['get', 'color'], 'line-width': 6 } });
+        map.addLayer({ id: 'itin-points', type: 'circle', source: 'itin-points', filter: ['==', ['get', 'kind'], 'stop'],
+          paint: { 'circle-radius': 6, 'circle-color': '#ffffff', 'circle-stroke-color': ['get', 'color'], 'circle-stroke-width': 3 } });
+        map.addLayer({ id: 'itin-ends', type: 'circle', source: 'itin-points', filter: ['in', ['get', 'kind'], ['literal', ['from', 'to']]],
+          paint: { 'circle-radius': 8, 'circle-color': ['match', ['get', 'kind'], 'from', '#22c55e', '#0b1526'], 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 3 } });
+      }
+      if (fit) {
+        const all = [...lines.features.flatMap((f) => f.geometry.coordinates), ...points.features.map((f) => f.geometry.coordinates)];
+        const b = all.reduce((acc, [x, y]) => [Math.min(acc[0], x), Math.min(acc[1], y), Math.max(acc[2], x), Math.max(acc[3], y)], [180, 90, -180, -90]);
+        map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: 60, maxZoom: 16, duration: 600 });
+      }
+      this.mapDrawn = true;
+    };
+    if (map.isStyleLoaded()) apply();
+    else map.once('load', apply);
+  }
+
+  clearMap() {
+    const map = this.ctx.map;
+    if (!map || !this.mapDrawn) return;
+    for (const id of LAYERS) if (map.getLayer(id)) map.removeLayer(id);
+    for (const id of ['itin-lines', 'itin-points']) if (map.getSource(id)) map.removeSource(id);
+    this.mapDrawn = false;
+  }
+}
+
+/**
+ * Affiche l'écran Itinéraire dans `container`. Retourne { close(), setFrom(place), setTo(place) }.
+ * Une « place » de ctx.from / ctx.to est { net, stop } (arrêt d'un réseau).
+ */
+export async function openItinerary(container, ctx = {}) {
+  ensureCss();
+  const view = new ItineraryView(container, ctx);
+  view.render();
+  const asPlace = (x) => (x?.stop ? { kind: 'stop', label: x.stop.name, detail: `Arrêt · ${x.net?.name || ''}`, lat: x.stop.lat, lon: x.stop.lon, netId: x.net?.id, stopId: x.stop.id } : null);
+  if (ctx.from) view.setPlace('from', asPlace(ctx.from));
+  else if (ctx.position || 'geolocation' in navigator) view.setPlace('from', { kind: 'position', label: 'Ma position', pending: true });
+  if (ctx.to) view.setPlace('to', asPlace(ctx.to));
+  if (view.from && view.to) view.search();
+  else (view.from ? view.toInput : view.fromInput).focus();
+  return {
+    close: () => view.clearMap(),
+    setFrom: (x) => { view.setPlace('from', asPlace(x)); if (view.to) view.search(); },
+    setTo: (x) => { view.setPlace('to', asPlace(x)); if (view.from) view.search(); },
+  };
+}
