@@ -373,6 +373,9 @@ def build_network(net: dict, src: SourceData, settings: dict, out_dir: Path, sou
                 table[hs] = len(table)
             deps[gid][(dep, route_id, table[hs])].add(service_id)
 
+    if not deps:
+        raise RuntimeError(f"aucun départ dans les {days} prochains jours (GTFS expiré ?)")
+
     # --- écriture dans un dossier temporaire puis bascule atomique
     tmp = out_dir.parent / f".tmp-{net['id']}"
     if tmp.exists():
@@ -517,11 +520,12 @@ def resolve_url(src: dict) -> str:
                     _catalog = {d.get("slug"): d for d in json.loads(r.read())}
             d = _catalog.get(slug)
             if d:
-                for r in d.get("resources", []):
-                    if (r.get("format") or "").lower() == "gtfs":
-                        url = r.get("original_url") or r.get("url")
-                        if url:
-                            return url
+                gtfs = [r for r in d.get("resources", []) if (r.get("format") or "").lower() == "gtfs"
+                        and (r.get("original_url") or r.get("url"))]
+                # on évite les GTFS-Flex (transport à la demande) quand un GTFS classique existe
+                gtfs.sort(key=lambda r: "flex" in ((r.get("title") or "") + (r.get("original_url") or "")).lower())
+                if gtfs:
+                    return gtfs[0].get("original_url") or gtfs[0].get("url")
             log(f"  pas de GTFS pour le jeu {slug} dans l'API")
         except Exception as e:  # API indisponible : on retombe sur l'URL fixe
             log(f"  API transport.data.gouv.fr indisponible ({e})")
@@ -662,7 +666,7 @@ def main(argv=None) -> int:
             continue
         feed = prev.get("feed")
         still_configured = nid in direct_ids or (feed in sources and feed not in attempted_sources) \
-            or (feed in failures)
+            or feed in failures or nid in failures
         if still_configured and (args.out / nid).is_dir():
             entries[nid] = prev
             log(f"  {nid} : données précédentes conservées")
