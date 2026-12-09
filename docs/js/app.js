@@ -51,6 +51,18 @@ async function loadStyle() {
 
 function addStopLayers(map, network, style) {
   map.addSource('stops', { type: 'geojson', data: stopsToGeoJSON(network) });
+  // Halo autour de l'arrêt sélectionné (sous les points).
+  map.addLayer({
+    id: 'stop-selected',
+    type: 'circle',
+    source: 'stops',
+    filter: ['==', ['get', 'id'], ''],
+    paint: {
+      'circle-radius': ['interpolate', ['linear'], ['zoom'], 11, 10, 16, 18],
+      'circle-color': '#f5a524',
+      'circle-opacity': 0.45,
+    },
+  });
   map.addLayer({
     id: 'stops',
     type: 'circle',
@@ -96,7 +108,13 @@ async function openStop(stop, { fly = false } = {}) {
   $('stop-name').textContent = stop.name;
   $('stop-routes').replaceChildren(...(stop.routes || []).map((id) => badge(net.routesById.get(id))));
   $('sheet').hidden = false;
-  if (fly) map.flyTo({ center: [stop.lon, stop.lat], zoom: Math.max(map.getZoom(), 15) });
+  setSelected(stop.id);
+  if (fly) {
+    // Décale le centre pour que l'arrêt ne soit pas caché par la fiche (mobile).
+    // La fiche occupe au plus 55 % de la hauteur : on remonte l'arrêt d'environ un quart d'écran.
+    const dy = window.innerWidth < 720 ? -window.innerHeight * 0.25 : 0;
+    map.easeTo({ center: [stop.lon, stop.lat], zoom: Math.max(map.getZoom(), 15), offset: [0, dy] });
+  }
 
   const fav = await getFavorite(favoriteKey(net.id, stop.id));
   setFavButton(!!fav);
@@ -105,8 +123,13 @@ async function openStop(stop, { fly = false } = {}) {
   state.refreshTimer = setInterval(renderDepartures, 30_000);
 }
 
+function setSelected(id) {
+  if (map?.getLayer('stop-selected')) map.setFilter('stop-selected', ['==', ['get', 'id'], id || '']);
+}
+
 function closeSheet() {
   $('sheet').hidden = true;
+  setSelected(null);
   state.stop = null;
   clearInterval(state.refreshTimer);
 }
@@ -173,7 +196,7 @@ async function renderFavorites() {
         $('favorites').hidden = true;
         $('fav-toggle').setAttribute('aria-expanded', 'false');
         if (stop) openStop(stop, { fly: true });
-        else map.flyTo({ center: [f.lon, f.lat], zoom: 15 });
+        else map.easeTo({ center: [f.lon, f.lat], zoom: 15 });
       };
       item.addEventListener('click', go);
       item.addEventListener('keydown', (e) => e.key === 'Enter' && go());
@@ -203,7 +226,14 @@ function setupSearch() {
   input.addEventListener('input', () => {
     const q = normalize(input.value.trim());
     if (!q || !state.network) { results.hidden = true; return; }
-    matches = state.network.stops.filter((s) => normalize(s.name).includes(q)).slice(0, 12);
+    // Classement : nom exact, puis début de nom, puis nom le plus court.
+    const rank = (n) => (n === q ? 0 : n.startsWith(q) ? 1 : 2);
+    matches = state.network.stops
+      .map((s) => ({ s, n: normalize(s.name) }))
+      .filter(({ n }) => n.includes(q))
+      .sort((a, b) => rank(a.n) - rank(b.n) || a.n.length - b.n.length)
+      .slice(0, 12)
+      .map(({ s }) => s);
     active = -1;
     results.replaceChildren(
       ...matches.map((s) => {

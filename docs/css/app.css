@@ -79,8 +79,11 @@ h2 { font-size: 1.1rem; margin: 0; }
 .panel, .sheet {
   position: fixed; z-index: 11; background: var(--bg); color: var(--fg);
   box-shadow: var(--shadow); padding: 14px 16px calc(14px + env(safe-area-inset-bottom));
-  overflow: auto;
+  /* Le défilement se fait dans la liste, pas dans le panneau : un conteneur défilant
+     posé sur le canvas WebGL peut masquer la carte sur certains navigateurs. */
+  display: flex; flex-direction: column; overflow: hidden;
 }
+.panel > .list, .sheet > .list { overflow: auto; min-height: 0; overscroll-behavior: contain; }
 .sheet { left: 0; right: 0; bottom: 0; max-height: 55vh; border-radius: var(--radius) var(--radius) 0 0; }
 .panel { top: calc(var(--topbar-h) + env(safe-area-inset-top)); right: 0; bottom: 0; width: min(360px, 100vw); }
 @media (min-width: 720px) {
