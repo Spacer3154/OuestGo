@@ -1,4 +1,5 @@
-![Texte alternatif](chemin/vers/logo-PNG.png)   
+<img width="1024" height="1024" alt="Logo-PNG" src="https://github.com/user-attachments/assets/1f87edbe-3e97-492b-8176-fbb94d7d94b5" />
+
 
 # 🚆🚌 OuestGo — Compagnon Mobilité Grand Ouest & Îles Anglo-Normandes
 
