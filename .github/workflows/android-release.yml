@@ -3,10 +3,16 @@ name: APK Android
 # Construit l'APK Android (PWA de docs/ emballée avec Capacitor).
 # - Pull request : build de contrôle, APK en artefact du run.
 # - Tag vX.Y.Z   : build + publication dans GitHub Releases.
+# - Push sur main qui change "version" dans package.json : crée le tag vX.Y.Z
+#   et la release (si elle n'existe pas encore). Pour publier : bump de version.
 # - Manuel       : build, APK en artefact du run.
 on:
   push:
     tags: ["v*"]
+    branches: [main]
+    paths:
+      - "package.json"
+      - ".github/workflows/android-release.yml"
   pull_request:
     paths:
       - "android/**"
@@ -45,9 +51,17 @@ jobs:
 
       - name: Version
         id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          PKG="$(node -p "require('./package.json').version")"
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             NAME="${GITHUB_REF_NAME#v}"
+            echo "tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+          elif [[ "$GITHUB_REF" == refs/heads/main && "$GITHUB_EVENT_NAME" == push ]] \
+               && ! gh release view "v$PKG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            NAME="$PKG"
+            echo "tag=v$PKG" >> "$GITHUB_OUTPUT"
           else
             NAME="$(node -p "require('./package.json').version")-dev.${GITHUB_RUN_NUMBER}"
           fi
@@ -101,10 +115,11 @@ jobs:
           path: ${{ runner.temp }}/out/*.apk
 
       - name: Publier la release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: steps.v.outputs.tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
           SIGNED: ${{ steps.ks.outputs.signed }}
+          TAG: ${{ steps.v.outputs.tag }}
         run: |
           if [ "$SIGNED" = "true" ]; then
             KIND="APK signée avec la clé du projet."
@@ -112,12 +127,12 @@ jobs:
             KIND="APK de debug (signature de développement)."
           fi
           cat > "$RUNNER_TEMP/notes.md" <<NOTES
-          Application Android OuestGo ${GITHUB_REF_NAME}. ${KIND}
+          Application Android OuestGo ${TAG}. ${KIND}
 
           Installation : téléchargez le fichier .apk ci-dessous depuis votre téléphone Android (8.0 ou plus),
           ouvrez-le et autorisez l'installation depuis cette source si Android le demande.
           NOTES
-          gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP"/out/*.apk \
-            --repo "$GITHUB_REPOSITORY" --title "OuestGo ${GITHUB_REF_NAME}" \
+          gh release create "$TAG" "$RUNNER_TEMP"/out/*.apk \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "OuestGo ${TAG}" \
             --notes-file "$RUNNER_TEMP/notes.md" \
-            || gh release upload "$GITHUB_REF_NAME" "$RUNNER_TEMP"/out/*.apk --repo "$GITHUB_REPOSITORY" --clobber
+            || gh release upload "$TAG" "$RUNNER_TEMP"/out/*.apk --repo "$GITHUB_REPOSITORY" --clobber
