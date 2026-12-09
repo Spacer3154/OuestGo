@@ -254,3 +254,7 @@ h1, h2 { margin: 0; }
 .upd-notes { white-space: pre-line; font-size: .92rem; color: var(--muted); max-height: 30vh; overflow: auto; }
 .upd-bar { height: 8px; border-radius: 4px; background: var(--bg-2); overflow: hidden; margin-top: 8px; }
 .upd-bar span { display: block; height: 100%; width: 0; background: var(--teal); transition: width .2s; }
+
+/* ---------- Itinéraire (module itinerary.js) ---------- */
+.itin-host { --accent: var(--teal); }
+.itin-host .itin-title { display: none; }
