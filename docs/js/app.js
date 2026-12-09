@@ -12,6 +12,7 @@ import {
 import { nextDepartures } from './schedule.js';
 import { lineData, nextPassages, estimateVehicles, vehicleCoord, hhmm } from './lines.js';
 import { checkForUpdate } from './update.js';
+import { loadAlerts, alertsForRoute, hasAlertsSource } from './alerts.js';
 import { h, icon, badge, badges, waitLabel, isMajorType, isTramType } from './ui.js';
 
 const VERSION = '0.2.1';
@@ -90,7 +91,7 @@ const routes = [
   [/^$/, renderHome],
   [/^horaires(?:\/(arrets|lignes))?$/, renderSchedules],
   [/^arret\/([^/]+)\/([^/]+)$/, renderStop],
-  [/^ligne\/([^/]+)\/([^/]+)(?:\/(ligne|plan|vehicules))?$/, renderLine],
+  [/^ligne\/([^/]+)\/([^/]+)(?:\/(ligne|plan|vehicules|info))?$/, renderLine],
   [/^reseau\/([^/]+)$/, renderNetwork],
   [/^carte$/, renderMap],
   [/^favoris$/, renderFavorites],
@@ -551,6 +552,11 @@ async function renderLine(netId, routeId, tab = 'ligne', query, alive) {
   if (!route) { view.replaceChildren(h('p.empty', 'Ligne introuvable.')); return; }
   const data = await lineData(net, routeId);
   if (!alive()) return;
+  // Info trafic : on attend au plus 2,5 s pour afficher la pastille de l'onglet
+  const lineStopIds = [...new Set(data.directions.flatMap((d) => d.stops.flatMap((s) => s.stop_ids || [])))];
+  const alertsP = loadAlerts(net).then((all) => alertsForRoute(all, route, lineStopIds));
+  const alerts = await Promise.race([alertsP.catch(() => null), new Promise((r) => setTimeout(() => r(undefined), 2500))]);
+  if (!alive()) return;
 
   const key = lineFavoriteKey(netId, routeId);
   let isFav = !!(await getFavorite(key));
@@ -571,9 +577,15 @@ async function renderLine(netId, routeId, tab = 'ligne', query, alive) {
     tabs: [
       { path: `${base}${qs}`, label: 'Ligne', active: tab === 'ligne' },
       { path: `${base}/plan${qs}`, label: 'Plan', active: tab === 'plan' },
-      { path: `${base}/vehicules${qs}`, label: 'Véhicules', active: tab === 'vehicules', dot: !!data.tt },
+      { path: `${base}/vehicules${qs}`, label: 'Véhicules', active: tab === 'vehicules' },
+      { path: `${base}/info${qs}`, label: 'Info trafic', active: tab === 'info', dot: alerts?.some((a) => a.current) },
     ],
   });
+  if (tab === 'info') {
+    view.replaceChildren(h('div.alerts', spinner()));
+    renderAlerts(view.firstChild, net, alerts === undefined ? alertsP : Promise.resolve(alerts));
+    return;
+  }
 
   if (!data.directions.length) { view.replaceChildren(h('p.empty', 'Aucun arrêt connu pour cette ligne.')); return; }
   // direction : celle demandée (?dir=headsign), sinon la mémorisée, sinon la principale
@@ -621,6 +633,35 @@ async function renderLine(netId, routeId, tab = 'ligne', query, alive) {
   drawDir();
   drawBody();
   if (highlight && tab !== 'plan') body.querySelector('.stop.hl')?.scrollIntoView({ block: 'center' });
+}
+
+async function renderAlerts(box, net, alertsP) {
+  let list = null;
+  let failed = false;
+  try { list = await alertsP; } catch { failed = true; }
+  const updated = h('p.small.muted', `Mis à jour à ${new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`);
+  if (!hasAlertsSource(net)) {
+    box.replaceChildren(h('div.alert-empty', icon('info', { size: 28 }), h('div', h('strong', 'Info trafic indisponible'), h('p.small.muted', `${net.name} ne publie pas encore ses perturbations en données ouvertes.`))));
+    return;
+  }
+  if (failed || !list) {
+    box.replaceChildren(h('div.alert-empty', icon('info', { size: 28 }), h('div', h('strong', 'Info trafic injoignable'), h('p.small.muted', 'Vérifiez votre connexion et réessayez.'))));
+    return;
+  }
+  if (!list.length) {
+    box.replaceChildren(h('div.alert-empty.ok', icon('info', { size: 28 }), h('div', h('strong', 'Aucune perturbation signalée'), updated)));
+    return;
+  }
+  const fmt = (t) => new Date(t * 1000).toLocaleString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  box.replaceChildren(
+    ...list.map((a) => h('article.alert' + (a.current ? '' : '.future'),
+      h('h3', a.title || 'Perturbation'),
+      a.start || a.end ? h('p.small.muted', a.current ? (a.end ? `Jusqu'au ${fmt(a.end)}` : 'En cours') : `À partir du ${fmt(a.start)}`) : null,
+      a.text ? h('p.alert-text', a.text) : null,
+      a.url ? h('a.link', { href: a.url, target: '_blank', rel: 'noopener' }, 'En savoir plus') : null,
+    )),
+    updated,
+  );
 }
 
 function drawStopsList(body, net, route, d, data, { vehicles = false, highlight = null }) {

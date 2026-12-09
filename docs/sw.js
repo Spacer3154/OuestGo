@@ -19,6 +19,7 @@ const SHELL = [
   'js/lines.js',
   'js/ui.js',
   'js/update.js',
+  'js/alerts.js',
   'js/itinerary.js',
   'js/raptor.js',
   'js/geocode.js',
