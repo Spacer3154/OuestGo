@@ -1,3 +1,5 @@
+![Texte alternatif](chemin/vers/logo-PNG.png)   
+
 # 🚆🚌 OuestGo — Compagnon Mobilité Grand Ouest & Îles Anglo-Normandes
 
 **OuestGo** est une application de mobilité multimodale **100 % gratuite, sans serveur (Local-first) et open source**, pensée pour la fluidité au quotidien : du **Finistère (Bibus, BreizhGo, VéloZef)** jusqu'à la **Normandie (Nomad, Twisto, Néva, MOCA et Îles Anglo-Normandes)**, aux **Pays de la Loire (Aléop, Naolib, Ogalo)** et au réseau **SNCF**.
