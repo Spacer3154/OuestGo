@@ -1,5 +1,5 @@
 // Stockage 100 % local (IndexedDB). Aucune donnée ne quitte l'appareil.
-const DB_NAME = 'ouestgo';
+const DB_NAME = 'westgo';
 const DB_VERSION = 1;
 
 let dbPromise;
@@ -75,12 +75,12 @@ export function setSetting(name, value) {
 
 // Export / import JSON des favoris (sauvegarde manuelle par l'utilisateur).
 export async function exportFavorites() {
-  return JSON.stringify({ app: 'ouestgo', version: 1, favorites: await listFavorites() }, null, 2);
+  return JSON.stringify({ app: 'westgo', version: 1, favorites: await listFavorites() }, null, 2);
 }
 
 export async function importFavorites(json) {
   const data = JSON.parse(json);
-  if (data?.app !== 'ouestgo' || !Array.isArray(data.favorites)) throw new Error('Fichier non reconnu');
+  if (data?.app !== 'westgo' || !Array.isArray(data.favorites)) throw new Error('Fichier non reconnu');
   await tx('favorites', 'readwrite', (s) => data.favorites.forEach((f) => f.key && s.put(f)));
   return data.favorites.length;
 }

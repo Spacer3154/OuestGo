@@ -1,4 +1,4 @@
-# Format des données OuestGo (`docs/data/`)
+# Format des données WestGo (`docs/data/`)
 
 Fichiers générés chaque nuit par `pipeline/build.py` (workflow `.github/workflows/gtfs-nightly.yml`)
 à partir des GTFS listés dans `pipeline/sources.toml`. **Ne pas modifier à la main** : tout est

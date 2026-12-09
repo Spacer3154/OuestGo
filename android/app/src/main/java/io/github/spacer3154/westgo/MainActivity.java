@@ -1,4 +1,4 @@
-package io.github.spacer3154.ouestgo;
+package io.github.spacer3154.westgo;
 
 import android.os.Bundle;
 import androidx.activity.EdgeToEdge;

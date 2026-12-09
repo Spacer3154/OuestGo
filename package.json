@@ -1,8 +1,8 @@
 {
-  "name": "ouestgo",
+  "name": "westgo",
   "version": "0.1.0",
   "private": true,
-  "description": "OuestGo : compagnon mobilité du Grand Ouest (PWA emballée pour Android avec Capacitor)",
+  "description": "WestGo : compagnon mobilité du Grand Ouest (PWA emballée pour Android avec Capacitor)",
   "license": "UNLICENSED",
   "scripts": {
     "android:sync": "cap sync android",
