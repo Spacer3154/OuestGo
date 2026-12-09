@@ -36,7 +36,12 @@ h2 { font-size: 1.1rem; margin: 0; }
   background: var(--navy); color: #fff;
 }
 .logo { border-radius: 8px; flex: none; }
-.search { position: relative; flex: 1; }
+.search { position: relative; flex: 1; min-width: 0; }
+.network {
+  flex: none; max-width: 34vw; height: 40px; padding: 0 8px; border-radius: 20px; border: 0;
+  font: inherit; font-size: .9rem; background: var(--navy-2); color: #fff; text-overflow: ellipsis;
+}
+.network:focus { outline: 2px solid var(--teal); }
 .search input {
   width: 100%; height: 40px; padding: 0 14px; border-radius: 20px; border: 0;
   font: inherit; background: var(--navy-2); color: #fff;

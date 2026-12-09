@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">OuestGo</string>
+    <string name="title_activity_main">OuestGo</string>
+    <string name="package_name">io.github.spacer3154.ouestgo</string>
+    <string name="custom_url_scheme">io.github.spacer3154.ouestgo</string>
+</resources>
