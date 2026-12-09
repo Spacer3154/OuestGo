@@ -1,14 +1,15 @@
-name: Découverte des sources (temporaire)
+name: Essai complet (temporaire)
 on:
   push:
     branches: [feat/all-networks]
-    paths: [pipeline/discover_gbfs.py, pipeline/discover.py, .github/workflows/discover.yml]
 jobs:
-  discover:
+  trial:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
-      - run: python pipeline/discover_gbfs.py; python pipeline/discover.py > discover.json
-      - run: python -c "import json,sys;[print('DS',json.dumps(x,ensure_ascii=False)) for x in json.loads(open('discover.json').readline())]"; grep -v '^\[' discover.json || true
+      - run: python -m unittest discover -s pipeline/tests
+      - run: /usr/bin/time -v python pipeline/build.py 2>&1 | grep -vE "^\s+File|^\s+raise|^Traceback" 
+      - run: du -sh docs/data; du -s docs/data/*/ | sort -rn | head -60; find docs/data -name '*.json' | wc -l; tar czf /tmp/d.tgz docs/data && ls -la /tmp/d.tgz
+      - run: python -c "import json;[print(n['id'],n['name'],'|',n['city'],'|',n['counts']) for n in json.load(open('docs/data/networks.json'))['networks']]"

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Outil : liste les jeux GTFS / GBFS de transport.data.gouv.fr utiles à OuestGo.
+"""Outil : liste les jeux GTFS / GBFS de transport.data.gouv.fr utiles à WestGo.
 
 python pipeline/discover.py [--agencies]   (--agencies : télécharge les agrégats et liste leurs agences)
 """
@@ -11,7 +11,7 @@ KEYS = ["bretagne", "normandie", "loire", "atoumod", "korrigo", "destineo", "ale
         "finist", "morbihan", "armor", "ille", "vendée", "sarthe", "mayenne", "maine", "atlantique"]
 
 def get(url):
-    req = urllib.request.Request(url, headers={"User-Agent": "OuestGo-gtfs-pipeline/1.0"})
+    req = urllib.request.Request(url, headers={"User-Agent": "WestGo-gtfs-pipeline/1.0"})
     with urllib.request.urlopen(req, timeout=300) as r:
         return r.read()
 

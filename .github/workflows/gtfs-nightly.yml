@@ -48,7 +48,7 @@ jobs:
 
       - name: Publier docs/data
         run: |
-          git config user.name "ouestgo-bot"
+          git config user.name "westgo-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A docs/data
           if git diff --cached --quiet; then

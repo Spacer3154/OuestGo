@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""OuestGo : conversion nocturne GTFS -> JSON légers pour la PWA statique.
+"""WestGo : conversion nocturne GTFS -> JSON légers pour la PWA statique.
 
 Usage :
     python pipeline/build.py                       # tous les réseaux de sources.toml
@@ -22,6 +22,7 @@ import sys
 import tempfile
 import tomllib
 import traceback
+import unicodedata
 import urllib.request
 import zipfile
 from collections import defaultdict
@@ -33,7 +34,7 @@ ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CONFIG = ROOT / "pipeline" / "sources.toml"
 DEFAULT_OUT = ROOT / "docs" / "data"
 FORMAT_VERSION = 1
-USER_AGENT = "OuestGo-gtfs-pipeline/1.0"
+USER_AGENT = "WestGo-gtfs-pipeline/1.0"
 
 csv.field_size_limit(10_000_000)
 
@@ -238,15 +239,70 @@ def group_stops(stops: dict[str, dict], used: set[str], radius_m: float) -> dict
 
 # --------------------------------------------------------------------------- network build
 
-def build_network(net: dict, g: Gtfs, settings: dict, out_dir: Path, source_url: str) -> dict:
+class SourceData:
+    """Contenu d'un GTFS chargé une seule fois, partagé par tous les réseaux qui en sont issus."""
+
+    def __init__(self, g: Gtfs, bbox: list[float] | None = None):
+        self.g = g
+        self.agencies = {r.get("agency_id", ""): r.get("agency_name", "") for r in g.rows("agency.txt")}
+        self.routes = {r["route_id"]: r for r in g.rows("routes.txt")}
+        self.trips = {}
+        for t in g.rows("trips.txt"):
+            self.trips[t["trip_id"]] = (t.get("route_id", ""), t.get("service_id", ""), t.get("trip_headsign", ""))
+
+        self.stops = {}
+        for s in g.rows("stops.txt"):
+            try:
+                lat, lon = float(s["stop_lat"]), float(s["stop_lon"])
+            except (KeyError, ValueError):
+                lat = lon = None
+            self.stops[s["stop_id"]] = {
+                "stop_name": s.get("stop_name", ""),
+                "lat": lat,
+                "lon": lon,
+                "parent_station": s.get("parent_station", ""),
+            }
+        # arrêts exploitables (coordonnées connues, dans la zone si bbox)
+        self.in_area = set()
+        for sid, st in self.stops.items():
+            if st["lat"] is None:
+                continue
+            if bbox and not (bbox[0] <= st["lon"] <= bbox[2] and bbox[1] <= st["lat"] <= bbox[3]):
+                continue
+            self.in_area.add(sid)
+
+        intern = sys.intern
+        self.per_trip: dict[str, list[tuple]] = defaultdict(list)
+        for st in g.rows("stop_times.txt"):
+            tid = st.get("trip_id")
+            if tid not in self.trips:
+                continue
+            try:
+                seq = int(st.get("stop_sequence") or 0)
+            except ValueError:
+                seq = 0
+            dep = parse_minutes(st.get("departure_time") or st.get("arrival_time"))
+            self.per_trip[tid].append((seq, intern(st["stop_id"]), dep, st.get("pickup_type", ""),
+                                       intern(st.get("stop_headsign", ""))))
+        for rows in self.per_trip.values():
+            rows.sort(key=lambda x: x[0])
+        if bbox:  # on oublie les courses entièrement hors zone
+            self.per_trip = defaultdict(list, {t: r for t, r in self.per_trip.items()
+                                               if any(x[1] in self.in_area for x in r)})
+
+
+def build_network(net: dict, src: SourceData, settings: dict, out_dir: Path, source_url: str) -> dict:
+    g = src.g
     tz = ZoneInfo(settings.get("timezone", "Europe/Paris"))
     radius = float(settings.get("merge_radius_m", 400))
     days = int(settings.get("calendar_days", 60))
 
     # --- agences
-    agencies = {r.get("agency_id", ""): r.get("agency_name", "") for r in g.rows("agency.txt")}
+    agencies = src.agencies
     wanted = [w.casefold() for w in net.get("agencies", [])]
-    if wanted:
+    if net.get("agency_ids"):
+        keep_agencies = set(net["agency_ids"])
+    elif wanted:
         keep_agencies = {aid for aid, name in agencies.items() if any(w in name.casefold() for w in wanted)}
         if not keep_agencies:
             raise RuntimeError(f"aucune agence ne correspond à {net['agencies']} (agences : {sorted(agencies.values())})")
@@ -255,49 +311,21 @@ def build_network(net: dict, g: Gtfs, settings: dict, out_dir: Path, source_url:
 
     # --- lignes
     routes = {}
-    for r in g.rows("routes.txt"):
+    for rid, r in src.routes.items():
         aid = r.get("agency_id", "")
         if keep_agencies is not None and aid not in keep_agencies and not (aid == "" and len(agencies) == 1):
             continue
-        routes[r["route_id"]] = r
+        routes[rid] = r
     if not routes:
         raise RuntimeError("aucune ligne retenue")
 
-    # --- courses
-    trips = {}
-    for t in g.rows("trips.txt"):
-        if t.get("route_id") in routes:
-            trips[t["trip_id"]] = (t["route_id"], t.get("service_id", ""), t.get("trip_headsign", ""))
-
-    # --- horaires (passage en flux, on ne garde que les courses retenues)
-    per_trip: dict[str, list[tuple[int, str, int | None, str, str]]] = defaultdict(list)
-    for st in g.rows("stop_times.txt"):
-        tid = st.get("trip_id")
-        if tid not in trips:
-            continue
-        try:
-            seq = int(st.get("stop_sequence") or 0)
-        except ValueError:
-            seq = 0
-        dep = parse_minutes(st.get("departure_time") or st.get("arrival_time"))
-        per_trip[tid].append((seq, st["stop_id"], dep, st.get("pickup_type", ""), st.get("stop_headsign", "")))
+    # --- courses et horaires
+    trips = {tid: t for tid, t in src.trips.items() if t[0] in routes}
+    per_trip = {tid: rows for tid, rows in src.per_trip.items() if tid in trips}
 
     # --- arrêts
-    stops = {}
-    for s in g.rows("stops.txt"):
-        try:
-            lat, lon = float(s["stop_lat"]), float(s["stop_lon"])
-        except (KeyError, ValueError):
-            lat = lon = None
-        stops[s["stop_id"]] = {
-            "stop_name": s.get("stop_name", ""),
-            "lat": lat,
-            "lon": lon,
-            "parent_station": s.get("parent_station", ""),
-            "location_type": s.get("location_type", ""),
-        }
-    used = {sid for rows in per_trip.values() for _, sid, *_ in rows}
-    used = {sid for sid in used if sid in stops and stops[sid]["lat"] is not None}
+    stops = src.stops
+    used = {sid for rows in per_trip.values() for _, sid, *_ in rows} & src.in_area
     gmap = group_stops(stops, used, radius)
 
     # identifiants publiés : sûrs pour un nom de fichier et uniques
@@ -311,7 +339,7 @@ def build_network(net: dict, g: Gtfs, settings: dict, out_dir: Path, source_url:
         taken.add(cand)
         published[gid] = cand
 
-    services = sorted({trips[t][1] for t in per_trip})
+    services = sorted({trips[t][1] for t, rows in per_trip.items() if any(x[1] in gmap for x in rows)})
     sidx = {s: i for i, s in enumerate(services)}
 
     headsigns: dict[str, dict[str, int]] = defaultdict(dict)
@@ -321,7 +349,6 @@ def build_network(net: dict, g: Gtfs, settings: dict, out_dir: Path, source_url:
 
     for tid, rows in per_trip.items():
         route_id, service_id, trip_hs = trips[tid]
-        rows.sort(key=lambda x: x[0])
         last = len(rows) - 1
         for i, (seq, sid, dep, pickup, stop_hs) in enumerate(rows):
             if sid not in gmap:
@@ -454,13 +481,73 @@ def build_network(net: dict, g: Gtfs, settings: dict, out_dir: Path, source_url:
     return entry
 
 
+# --------------------------------------------------------------------------- sources & agrégats
+
+API_DATASETS = "https://transport.data.gouv.fr/api/datasets"
+_catalog = None
+
+
+def resolve_url(src: dict) -> str:
+    """URL du GTFS : via l'API transport.data.gouv.fr si `dataset` est donné, sinon `url`."""
+    global _catalog
+    slug = src.get("dataset")
+    if slug:
+        try:
+            if _catalog is None:
+                req = urllib.request.Request(API_DATASETS, headers={"User-Agent": USER_AGENT})
+                with urllib.request.urlopen(req, timeout=300) as r:
+                    _catalog = {d.get("slug"): d for d in json.loads(r.read())}
+            d = _catalog.get(slug)
+            if d:
+                for r in d.get("resources", []):
+                    if (r.get("format") or "").lower() == "gtfs":
+                        url = r.get("original_url") or r.get("url")
+                        if url:
+                            return url
+            log(f"  pas de GTFS pour le jeu {slug} dans l'API")
+        except Exception as e:  # API indisponible : on retombe sur l'URL fixe
+            log(f"  API transport.data.gouv.fr indisponible ({e})")
+    if src.get("url"):
+        return src["url"]
+    raise RuntimeError("source sans URL utilisable")
+
+
+def slugify(text: str) -> str:
+    t = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
+    return re.sub(r"[^a-z0-9]+", "-", t.lower()).strip("-") or "reseau"
+
+
+def expand_aggregate(agg: dict, src: SourceData) -> list[dict]:
+    """Un réseau par agence (ou par groupe d'agences) d'un agrégat régional."""
+    with_routes = {r.get("agency_id", "") for r in src.routes.values()}
+    exclude = [e.casefold() for e in agg.get("exclude", [])]
+    nets: dict[str, dict] = {}
+    for aid, name in sorted(src.agencies.items(), key=lambda kv: kv[1]):
+        n = name.casefold()
+        if aid not in with_routes or any(e in n for e in exclude):
+            continue
+        group = next((g for g in agg.get("groups", []) if any(m.casefold() in n for m in g["match"])), None)
+        if group:
+            nid, short, city = group["id"], group.get("name", group["id"]), group.get("city", "")
+        else:
+            m = re.match(r"\s*([^(]+?)\s*(?:\((.*)\))?\s*$", name)
+            short = m.group(1) if m else name
+            city = (m.group(2) or "") if m else ""
+            nid = slugify(short)
+        net = nets.setdefault(nid, {"id": nid, "name": short, "city": city, "region": agg.get("region", ""),
+                                    "source": agg["source"], "agency_ids": []})
+        net["agency_ids"].append(aid)
+    return list(nets.values())
+
+
 # --------------------------------------------------------------------------- main
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     ap.add_argument("--out", type=Path, default=DEFAULT_OUT)
-    ap.add_argument("--only", action="append", default=[], help="id de réseau (répétable)")
+    ap.add_argument("--only", action="append", default=[],
+                    help="id de réseau ou nom de source (répétable)")
     ap.add_argument("--gtfs", action="append", default=[], metavar="SOURCE=CHEMIN",
                     help="utiliser un zip local pour une source au lieu de la télécharger")
     args = ap.parse_args(argv)
@@ -468,60 +555,119 @@ def main(argv=None) -> int:
     cfg = tomllib.loads(args.config.read_text(encoding="utf-8"))
     settings = cfg.get("settings", {})
     sources = cfg.get("sources", {})
-    networks = [n for n in cfg.get("networks", []) if n.get("enabled", True)]
-    if args.only:
-        networks = [n for n in networks if n["id"] in args.only]
+    direct = [n for n in cfg.get("networks", []) if n.get("enabled", True)]
+    aggregates = [a for a in cfg.get("aggregates", []) if a.get("enabled", True)]
     local = dict(x.split("=", 1) for x in args.gtfs)
+    only = set(args.only)
+
+    def selected(net_id: str, src_name: str) -> bool:
+        return not only or net_id in only or src_name in only
 
     args.out.mkdir(parents=True, exist_ok=True)
     index_path = args.out / "networks.json"
-    previous = {}
+    previous: dict[str, dict] = {}
     if index_path.exists():
         try:
             previous = {n["id"]: n for n in json.loads(index_path.read_text("utf-8")).get("networks", [])}
         except (ValueError, KeyError):
             previous = {}
 
-    configured_ids = [n["id"] for n in cfg.get("networks", []) if n.get("enabled", True)]
-    entries = {k: v for k, v in previous.items() if k in configured_ids}
-    failures = []
+    # travail regroupé par source : chaque GTFS n'est lu qu'une fois puis libéré
+    by_source: dict[str, dict] = {}
+    for n in direct:
+        by_source.setdefault(n["source"], {"nets": [], "aggs": []})["nets"].append(n)
+    for a in aggregates:
+        by_source.setdefault(a["source"], {"nets": [], "aggs": []})["aggs"].append(a)
 
-    with tempfile.TemporaryDirectory(prefix="ouestgo-gtfs-") as td:
-        cache: dict[str, Gtfs] = {}
-        for net in networks:
-            nid = net["id"]
-            log(f"[{nid}]")
+    entries: dict[str, dict] = {}
+    failures: list[str] = []
+    attempted_sources: set[str] = set()
+    used_ids = {n["id"] for n in direct}
+
+    with tempfile.TemporaryDirectory(prefix="westgo-gtfs-") as td:
+        for src_name, work in by_source.items():
+            wanted_direct = [n for n in work["nets"] if selected(n["id"], src_name)]
+            if not wanted_direct and not work["aggs"]:
+                continue
+            if only and not wanted_direct and src_name not in only and not (only - {n["id"] for n in direct}):
+                continue
+            attempted_sources.add(src_name)
+            log(f"[source {src_name}]")
             try:
-                src_name = net["source"]
-                src = sources[src_name]
-                if src_name not in cache:
-                    if src_name in local:
-                        path = Path(local[src_name])
-                    else:
-                        path = Path(td) / f"{src_name}.zip"
-                        download(src["url"], path)
-                    cache[src_name] = Gtfs(path)
-                entries[nid] = build_network(net, cache[src_name], settings, args.out / nid, src["url"])
-            except Exception as e:  # un réseau en échec ne bloque pas les autres
-                failures.append(nid)
-                log(f"  ÉCHEC {nid}: {e}")
-                traceback.print_exc()
-                tmp = args.out / f".tmp-{nid}"
-                if tmp.exists():
-                    shutil.rmtree(tmp)
-                if nid in previous:
-                    log("  données de la veille conservées")
+                src_cfg = sources[src_name]
+                url = src_cfg.get("url", "")
+                if src_name in local:
+                    path = Path(local[src_name])
+                else:
+                    url = resolve_url(src_cfg)
+                    path = Path(td) / f"{src_name}.zip"
+                    download(url, path)
+                data = SourceData(Gtfs(path), src_cfg.get("bbox"))
+            except Exception as e:
+                log(f"  ÉCHEC source {src_name}: {e}")
+                failures.append(src_name)
+                continue
 
-    write_json(index_path, {
-        "format_version": FORMAT_VERSION,
-        "generated_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
-        "networks": [entries[i] for i in configured_ids if i in entries],
+            nets = list(wanted_direct)
+            for agg in work["aggs"]:
+                for n in expand_aggregate(agg, data):
+                    if n["id"] in used_ids:  # même nom dans deux régions
+                        n["id"] = f"{n['id']}-{slugify(n['region'])}"
+                    used_ids.add(n["id"])
+                    n["feed"] = src_name
+                    if selected(n["id"], src_name):
+                        nets.append(n)
+
+            for net in nets:
+                nid = net["id"]
+                log(f"[{nid}]")
+                try:
+                    entry = build_network(net, data, settings, args.out / nid, url)
+                    entry["feed"] = src_name
+                    entries[nid] = entry
+                except Exception as e:  # un réseau en échec ne bloque pas les autres
+                    failures.append(nid)
+                    log(f"  ÉCHEC {nid}: {e}")
+                    traceback.print_exc()
+                    tmp = args.out / f".tmp-{nid}"
+                    if tmp.exists():
+                        shutil.rmtree(tmp)
+            del data
+
+    # réseaux non reconstruits cette fois (source en échec ou --only) : on garde la version précédente
+    direct_ids = {n["id"] for n in direct}
+    for nid, prev in previous.items():
+        if nid in entries:
+            continue
+        feed = prev.get("feed")
+        still_configured = nid in direct_ids or (feed in sources and feed not in attempted_sources) \
+            or (feed in failures)
+        if still_configured and (args.out / nid).is_dir():
+            entries[nid] = prev
+            log(f"  {nid} : données précédentes conservées")
+
+    # nettoyage des dossiers de réseaux qui n'existent plus
+    for d in args.out.iterdir():
+        if d.is_dir() and not d.name.startswith(".") and d.name not in entries:
+            log(f"  suppression de {d.name}/ (réseau retiré)")
+            shutil.rmtree(d)
+
+    region_order = {"bretagne": 0, "normandie": 1, "pays-de-la-loire": 2, "iles-anglo-normandes": 3, "national": 9}
+    ordered = sorted(entries.values(), key=lambda e: (region_order.get(e.get("region"), 5), natural_key(e["name"])))
+    now = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    write_json(index_path, {"format_version": FORMAT_VERSION, "generated_at": now, "networks": ordered})
+
+    write_json(args.out / "bikes.json", {
+        "generated_at": now,
+        "systems": [{k: b.get(k, "") for k in ("id", "name", "city", "gbfs")}
+                    for b in cfg.get("bikes", []) if b.get("enabled", True)],
     })
 
+    total = sum(f.stat().st_size for f in args.out.rglob("*.json"))
+    log(f"{len(ordered)} réseaux publiés, {total / 1e6:.1f} Mo de JSON")
     if failures:
-        log(f"Réseaux en échec : {', '.join(failures)}")
-    # code 1 seulement si tout a échoué : le workflow publie quand même les réseaux réussis
-    return 1 if failures and len(failures) == len(networks) else 0
+        log(f"En échec : {', '.join(failures)}")
+    return 1 if not entries else 0
 
 
 if __name__ == "__main__":
