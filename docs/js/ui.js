@@ -65,21 +65,38 @@ export function h(tag, props, ...children) {
   return el;
 }
 
+const isRailType = (t) => t === 2 || (t >= 100 && t < 200);
+// Trains : le nom court est souvent vide ou un numéro de train (« 856012 ») : on affiche « Train ».
+export const badgeLabel = (route) => {
+  const s = route?.short_name || '';
+  if (isRailType(route?.type) && (!s || /^\d{3,}$/.test(s))) return 'Train';
+  return s || route?.long_name?.slice(0, 4) || '?';
+};
+
 export function badge(route, { big = false } = {}) {
   const el = document.createElement('span');
   el.className = big ? 'badge badge-big' : 'badge';
-  el.textContent = route?.short_name || route?.long_name?.slice(0, 4) || '?';
+  el.textContent = badgeLabel(route);
   el.style.background = route?.color || '#5b6b80';
   el.style.color = route?.text_color || '#fff';
   if (route?.long_name) el.title = route.long_name;
-  if (route?.type === 2 || (route?.type >= 100 && route?.type < 200)) el.classList.add('badge-rail');
+  if (isRailType(route?.type)) el.classList.add('badge-rail');
+  if (el.textContent === 'Train' && (!route?.color || route.color.toUpperCase() === '#808080')) { el.style.background = '#1d3c78'; el.style.color = '#fff'; }
   return el;
 }
 
 // Pastilles limitées à max, puis « +n ».
+// Les trains d'un même arrêt sont regroupés en une seule pastille « Train ».
 export function badges(routes, max = 5) {
-  const shown = routes.slice(0, max).map((r) => badge(r));
-  if (routes.length > max) shown.push(h('span.badge.badge-more', `+${routes.length - max}`));
+  const seen = new Set();
+  const list = routes.filter((r) => {
+    const key = badgeLabel(r) === 'Train' ? 'Train' : `${badgeLabel(r)}|${r?.color}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  const shown = list.slice(0, max).map((r) => badge(r));
+  if (list.length > max) shown.push(h('span.badge.badge-more', `+${list.length - max}`));
   return h('span.badges', shown);
 }
 

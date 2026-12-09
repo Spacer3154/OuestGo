@@ -222,3 +222,23 @@ export function areaName(place) {
   const local = place.members.find((m) => m.net.city && area(m.net.bbox || [0, 0, 9, 9]) < 0.5);
   return local?.net.city || null;
 }
+
+// Commune d'un point (géocodage inverse IGN, mis en cache sur l'appareil).
+const communeCache = new Map(Object.entries(JSON.parse(localStorage.getItem('westgo-communes') || '{}')));
+export async function communeOf(lat, lon) {
+  const key = `${lat.toFixed(3)},${lon.toFixed(3)}`;
+  if (communeCache.has(key)) return communeCache.get(key);
+  try {
+    const res = await fetch(`https://data.geopf.fr/geocodage/reverse?lon=${lon}&lat=${lat}&index=address&limit=1`);
+    if (!res.ok) return null;
+    const city = (await res.json()).features?.[0]?.properties?.city || null;
+    if (city) {
+      communeCache.set(key, city);
+      if (communeCache.size > 2000) communeCache.delete(communeCache.keys().next().value);
+      localStorage.setItem('westgo-communes', JSON.stringify(Object.fromEntries(communeCache)));
+    }
+    return city;
+  } catch {
+    return null;
+  }
+}

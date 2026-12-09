@@ -1,6 +1,6 @@
 // Service Worker WestGo : coquille de l'app en cache, données réseau et carte disponibles hors-ligne.
 // Pensez à incrémenter VERSION à chaque modification des fichiers de la coquille.
-const VERSION = 'v4';
+const VERSION = 'v5';
 const SHELL_CACHE = `westgo-shell-${VERSION}`;
 const DATA_CACHE = 'westgo-data';
 const MAP_CACHE = 'westgo-map';
@@ -87,8 +87,10 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Coquille : cache d'abord, mise à jour en arrière-plan.
-  event.respondWith(staleWhileRevalidate(req, SHELL_CACHE));
+  // Coquille : réseau d'abord (dans l'APK, les fichiers sont locaux et instantanés ; en ligne, on a
+  // toujours la dernière version), cache en secours hors-ligne. Avec « cache d'abord », une APK mise à
+  // jour continuait d'afficher l'ancienne interface gardée en cache.
+  event.respondWith(networkFirst(req, SHELL_CACHE));
 });
 
 async function networkFirst(req, cacheName) {
