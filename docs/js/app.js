@@ -12,9 +12,18 @@ import {
 import { nextDepartures } from './schedule.js';
 import { lineData, nextPassages, estimateVehicles, vehicleCoord, hhmm } from './lines.js';
 import { checkForUpdate } from './update.js';
+import { loadAlerts, alertsForRoute, hasAlertsSource } from './alerts.js';
 import { h, icon, badge, badges, waitLabel, isMajorType, isTramType } from './ui.js';
 
-const VERSION = '0.2.0';
+const VERSION = '0.2.1';
+
+// replaceChildren/append affichent « null » pour un enfant absent : on ignore null, undefined et false.
+for (const proto of [Element.prototype, DocumentFragment.prototype]) {
+  for (const name of ['replaceChildren', 'append']) {
+    const orig = proto[name];
+    proto[name] = function (...kids) { return orig.apply(this, kids.filter((k) => k != null && k !== false)); };
+  }
+}
 const STYLE_URL = 'https://tiles.openfreemap.org/styles/liberty';
 const FALLBACK_STYLE = {
   version: 8,
@@ -82,7 +91,7 @@ const routes = [
   [/^$/, renderHome],
   [/^horaires(?:\/(arrets|lignes))?$/, renderSchedules],
   [/^arret\/([^/]+)\/([^/]+)$/, renderStop],
-  [/^ligne\/([^/]+)\/([^/]+)(?:\/(ligne|plan|vehicules))?$/, renderLine],
+  [/^ligne\/([^/]+)\/([^/]+)(?:\/(ligne|plan|vehicules|info))?$/, renderLine],
   [/^reseau\/([^/]+)$/, renderNetwork],
   [/^carte$/, renderMap],
   [/^favoris$/, renderFavorites],
@@ -543,6 +552,11 @@ async function renderLine(netId, routeId, tab = 'ligne', query, alive) {
   if (!route) { view.replaceChildren(h('p.empty', 'Ligne introuvable.')); return; }
   const data = await lineData(net, routeId);
   if (!alive()) return;
+  // Info trafic : on attend au plus 2,5 s pour afficher la pastille de l'onglet
+  const lineStopIds = [...new Set(data.directions.flatMap((d) => d.stops.flatMap((s) => s.stop_ids || [])))];
+  const alertsP = loadAlerts(net).then((all) => alertsForRoute(all, route, lineStopIds));
+  const alerts = await Promise.race([alertsP.catch(() => null), new Promise((r) => setTimeout(() => r(undefined), 2500))]);
+  if (!alive()) return;
 
   const key = lineFavoriteKey(netId, routeId);
   let isFav = !!(await getFavorite(key));
@@ -563,9 +577,15 @@ async function renderLine(netId, routeId, tab = 'ligne', query, alive) {
     tabs: [
       { path: `${base}${qs}`, label: 'Ligne', active: tab === 'ligne' },
       { path: `${base}/plan${qs}`, label: 'Plan', active: tab === 'plan' },
-      { path: `${base}/vehicules${qs}`, label: 'Véhicules', active: tab === 'vehicules', dot: !!data.tt },
+      { path: `${base}/vehicules${qs}`, label: 'Véhicules', active: tab === 'vehicules' },
+      { path: `${base}/info${qs}`, label: 'Info trafic', active: tab === 'info', dot: alerts?.some((a) => a.current) },
     ],
   });
+  if (tab === 'info') {
+    view.replaceChildren(h('div.alerts', spinner()));
+    renderAlerts(view.firstChild, net, alerts === undefined ? alertsP : Promise.resolve(alerts));
+    return;
+  }
 
   if (!data.directions.length) { view.replaceChildren(h('p.empty', 'Aucun arrêt connu pour cette ligne.')); return; }
   // direction : celle demandée (?dir=headsign), sinon la mémorisée, sinon la principale
@@ -584,11 +604,11 @@ async function renderLine(netId, routeId, tab = 'ligne', query, alive) {
       ? h('select.dir-select', { 'aria-label': 'Direction', onchange: (e) => { di = +e.target.value; changed(); } },
         data.directions.map((x, i) => h('option', { value: i, selected: i === di }, x.headsign)))
       : null;
-    dirBar.replaceChildren(
+    dirBar.replaceChildren(...[
       badge(route),
       h('div.dir-main', h('div.small.muted', 'Direction'), select || h('div.dir-name', '→ ', d.headsign)),
       data.directions.length > 1 ? actionBtn('swap', 'Changer de direction', () => { di = (di + 1) % data.directions.length; changed(); }) : null,
-    );
+    ].filter(Boolean));
   };
   const changed = () => {
     sessionStorage.setItem(`dir:${netId}:${routeId}`, data.directions[di].headsign);
@@ -613,6 +633,35 @@ async function renderLine(netId, routeId, tab = 'ligne', query, alive) {
   drawDir();
   drawBody();
   if (highlight && tab !== 'plan') body.querySelector('.stop.hl')?.scrollIntoView({ block: 'center' });
+}
+
+async function renderAlerts(box, net, alertsP) {
+  let list = null;
+  let failed = false;
+  try { list = await alertsP; } catch { failed = true; }
+  const updated = h('p.small.muted', `Mis à jour à ${new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`);
+  if (!hasAlertsSource(net)) {
+    box.replaceChildren(h('div.alert-empty', icon('info', { size: 28 }), h('div', h('strong', 'Info trafic indisponible'), h('p.small.muted', `${net.name} ne publie pas encore ses perturbations en données ouvertes.`))));
+    return;
+  }
+  if (failed || !list) {
+    box.replaceChildren(h('div.alert-empty', icon('info', { size: 28 }), h('div', h('strong', 'Info trafic injoignable'), h('p.small.muted', 'Vérifiez votre connexion et réessayez.'))));
+    return;
+  }
+  if (!list.length) {
+    box.replaceChildren(h('div.alert-empty.ok', icon('info', { size: 28 }), h('div', h('strong', 'Aucune perturbation signalée'), updated)));
+    return;
+  }
+  const fmt = (t) => new Date(t * 1000).toLocaleString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  box.replaceChildren(
+    ...list.map((a) => h('article.alert' + (a.current ? '' : '.future'),
+      h('h3', a.title || 'Perturbation'),
+      a.start || a.end ? h('p.small.muted', a.current ? (a.end ? `Jusqu'au ${fmt(a.end)}` : 'En cours') : `À partir du ${fmt(a.start)}`) : null,
+      a.text ? h('p.alert-text', a.text) : null,
+      a.url ? h('a.link', { href: a.url, target: '_blank', rel: 'noopener' }, 'En savoir plus') : null,
+    )),
+    updated,
+  );
 }
 
 function drawStopsList(body, net, route, d, data, { vehicles = false, highlight = null }) {
@@ -814,14 +863,19 @@ function loadInView() {
   metas.slice(0, 8).forEach((m) => ensure(m.id).catch(() => {}));
 }
 
+// La carte est déplacée d'un écran à l'autre : on garde une référence à son élément, car
+// getElementById ne la retrouve plus si son conteneur vient d'être retiré du document.
+let mapEl = null;
+const getMapEl = () => (mapEl ||= $('map'));
+
 function showMapIn(container) {
-  const el = $('map');
+  const el = getMapEl();
   container.append(el);
   app.map?.resize();
 }
 
 function parkMap() {
-  const el = $('map');
+  const el = getMapEl();
   if (el.parentElement !== $('map-park')) $('map-park').append(el);
   const map = app.map;
   if (map?.getSource('line')) {
