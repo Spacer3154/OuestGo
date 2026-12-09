@@ -15,7 +15,7 @@ import { checkForUpdate } from './update.js';
 import { loadAlerts, alertsForRoute, hasAlertsSource } from './alerts.js';
 import { h, icon, badge, badges, waitLabel, isMajorType, isTramType } from './ui.js';
 
-const VERSION = '0.2.2';
+const VERSION = '0.2.3';
 
 // replaceChildren/append affichent « null » pour un enfant absent : on ignore null, undefined et false.
 for (const proto of [Element.prototype, DocumentFragment.prototype]) {
@@ -152,7 +152,11 @@ function header({ title = '', home = false, back = false, actions = [], tabs = n
   const tabsEl = $('tabs');
   tabsEl.hidden = !tabs;
   if (tabs) {
-    tabsEl.replaceChildren(...tabs.map((tb) => h('a.tab', { href: `#/${tb.path}`, class: tb.active ? 'tab active' : 'tab', 'aria-current': tb.active ? 'page' : null }, tb.label, tb.dot ? h('span.tab-dot') : null)));
+    // Changer d'onglet remplace l'entrée d'historique : le retour arrière quitte la page, pas l'onglet.
+    tabsEl.replaceChildren(...tabs.map((tb) => h('a.tab', {
+      href: `#/${tb.path}`, class: tb.active ? 'tab active' : 'tab', 'aria-current': tb.active ? 'page' : null,
+      onclick: (e) => { e.preventDefault(); if (!tb.active) go(tb.path, { replace: true }); },
+    }, tb.label, tb.dot ? h('span.tab-dot') : null)));
   }
   document.documentElement.style.setProperty('--appbar-h', `${$('appbar').offsetHeight}px`);
 }
