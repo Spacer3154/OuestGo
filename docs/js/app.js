@@ -3,7 +3,7 @@
 import { loadCalendar, loadDepartures } from './data.js';
 import {
   nets, initNetworks, ensure, onNetworkLoaded, loadNear, loadAll, allLoaded, networksAt, networksInBounds,
-  nearbyPlaces, searchPlaces, areaName, searchStops, searchLines, placeFor, placeRoutes, distance, formatDistance,
+  nearbyPlaces, searchPlaces, areaName, communeOf, searchStops, searchLines, placeFor, placeRoutes, distance, formatDistance,
 } from './networks.js';
 import {
   listFavorites, getFavorite, addFavorite, addLineFavorite, removeFavorite, favoriteKey, lineFavoriteKey,
@@ -15,7 +15,7 @@ import { checkForUpdate } from './update.js';
 import { loadAlerts, alertsForRoute, hasAlertsSource } from './alerts.js';
 import { h, icon, badge, badges, waitLabel, isMajorType, isTramType } from './ui.js';
 
-const VERSION = '0.2.1';
+const VERSION = '0.2.2';
 
 // replaceChildren/append affichent « null » pour un enfant absent : on ignore null, undefined et false.
 for (const proto of [Element.prototype, DocumentFragment.prototype]) {
@@ -219,6 +219,15 @@ function placeRow(place, { showDist = true } = {}) {
     badges(routes, 4),
     icon('chevron', { cls: 'chev' }),
   ));
+}
+
+// « Brest · Bibus, BreizhGo » : commune (géocodage inverse, sinon ville du réseau urbain) puis réseaux.
+function placeSubtitle(place, tag) {
+  const nets = [...new Set(place.members.map((m) => m.net.name))].join(', ');
+  const guess = areaName(place);
+  const el = h(tag, guess ? `${guess} · ${nets}` : nets);
+  communeOf(place.lat, place.lon).then((c) => { if (c) el.textContent = `${c} · ${nets}`; });
+  return el;
 }
 
 function lineHref(netId, routeId, extra = '') {
@@ -494,7 +503,7 @@ async function renderStop(netId, stopId, _query, alive) {
     toast(isFav ? 'Ajouté aux favoris' : 'Retiré des favoris');
   };
   header({
-    titleNode: h('div', h('h1', `Arrêt ${place.name}`), h('div.appbar-sub', place.members.map((m) => m.net.name).join(' · '))),
+    titleNode: h('div', h('h1', `Arrêt ${place.name}`), placeSubtitle(place, 'div.appbar-sub')),
     back: true,
     actions: [favBtn],
   });
@@ -874,6 +883,10 @@ function showMapIn(container) {
   app.map?.resize();
 }
 
+function hideStops(map) {
+  for (const l of ['stops', 'stops-label', 'stop-selected']) if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', 'none');
+}
+
 function parkMap() {
   const el = getMapEl();
   if (el.parentElement !== $('map-park')) $('map-park').append(el);
@@ -882,8 +895,7 @@ function parkMap() {
     const empty = { type: 'FeatureCollection', features: [] };
     for (const s of ['line', 'line-stops', 'vehicles']) map.getSource(s).setData(empty);
     map.setFilter('stop-selected', ['==', ['get', 'key'], '']);
-    map.setLayoutProperty('stops', 'visibility', 'visible');
-    if (map.getLayer('stops-label')) map.setLayoutProperty('stops-label', 'visibility', 'visible');
+    for (const l of ['stops', 'stops-label', 'stop-selected']) if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', 'visible');
   }
 }
 
@@ -928,9 +940,10 @@ function onMapStop(netId, stopId) {
   const card = document.querySelector('.map-card');
   if (!place || !card) return go(`arret/${encodeURIComponent(netId)}/${encodeURIComponent(stopId)}`);
   app.map.setFilter('stop-selected', ['in', ['get', 'key'], ['literal', place.members.map((m) => `${m.net.id}:${m.stop.id}`)]]);
+  const sub = placeSubtitle(place, 'div.row-sub');
   card.hidden = false;
   card.replaceChildren(
-    h('div.map-card-head', h('div', h('div.row-title', place.name), h('div.row-sub', place.members.map((m) => m.net.name).join(' · '))),
+    h('div.map-card-head', h('div', h('div.row-title', place.name), sub),
       actionBtn('close', 'Fermer', () => { card.hidden = true; app.map.setFilter('stop-selected', ['==', ['get', 'key'], '']); })),
     badges(placeRoutes(place).map((x) => x.route), 10),
     h('div.actions-row', h('a.btn', { href: placeHref(place) }, icon('clock', { size: 18 }), 'Horaires'),
@@ -1050,6 +1063,7 @@ async function renderItinerary(query, alive) {
       showMapIn(holder);
       await ensureMap();
       app.map.resize();
+      hideStops(app.map);
       return app.map;
     },
     position: p,
@@ -1060,6 +1074,7 @@ async function renderItinerary(query, alive) {
   };
   await ensureMap().catch(() => {});
   if (!alive()) return;
+  if (app.map) hideStops(app.map); // sur l'itinéraire, seuls ses arrêts apparaissent
   const result = await mod.openItinerary(container, ctx);
   app.cleanup.push(() => {
     if (typeof result === 'function') result();
