@@ -87,8 +87,10 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Coquille : cache d'abord, mise à jour en arrière-plan.
-  event.respondWith(staleWhileRevalidate(req, SHELL_CACHE));
+  // Coquille : réseau d'abord (dans l'APK, les fichiers sont locaux et instantanés ; en ligne, on a
+  // toujours la dernière version), cache en secours hors-ligne. Avec « cache d'abord », une APK mise à
+  // jour continuait d'afficher l'ancienne interface gardée en cache.
+  event.respondWith(networkFirst(req, SHELL_CACHE));
 });
 
 async function networkFirst(req, cacheName) {

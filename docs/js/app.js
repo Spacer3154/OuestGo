@@ -1128,7 +1128,13 @@ function setupOnlineStatus() {
 
 function registerServiceWorker() {
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('sw.js').catch((e) => console.warn('[WestGo] SW non enregistré', e));
+    // Une nouvelle version du service worker prend la main : on recharge une fois pour afficher le nouveau code.
+    const hadController = !!navigator.serviceWorker.controller;
+    let reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (hadController && !reloaded) { reloaded = true; location.reload(); }
+    });
+    navigator.serviceWorker.register('sw.js').then((r) => r.update()).catch((e) => console.warn('[WestGo] SW non enregistré', e));
   }
 }
 
