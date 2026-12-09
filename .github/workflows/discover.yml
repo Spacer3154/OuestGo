@@ -2,7 +2,7 @@ name: Découverte des sources (temporaire)
 on:
   push:
     branches: [feat/all-networks]
-    paths: [pipeline/discover.py, .github/workflows/discover.yml]
+    paths: [pipeline/discover_gbfs.py, pipeline/discover.py, .github/workflows/discover.yml]
 jobs:
   discover:
     runs-on: ubuntu-latest
@@ -10,5 +10,5 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
-      - run: python pipeline/discover.py --agencies > discover.json
+      - run: python pipeline/discover_gbfs.py; python pipeline/discover.py > discover.json
       - run: python -c "import json,sys;[print('DS',json.dumps(x,ensure_ascii=False)) for x in json.loads(open('discover.json').readline())]"; grep -v '^\[' discover.json || true
