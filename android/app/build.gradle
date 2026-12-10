@@ -7,6 +7,13 @@ def junitVersion = rootProject.ext.junitVersion
 def androidxJunitVersion = rootProject.ext.androidxJunitVersion
 def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 
+// Statut Discord : le Discord Social SDK n'est pas dans le dépôt (licence Discord). Le workflow le
+// déchiffre dans discord/sdk à partir de discord/sdk.tar.xz.enc (secret DISCORD_SDK_KEY).
+// Sans lui, l'APK est construite sans le statut Discord.
+def discordSdk = file('discord/sdk')
+def hasDiscordSdk = new File(discordSdk, 'include/cdiscord.h').exists()
+if (hasDiscordSdk) logger.lifecycle('WestGo : Discord Social SDK trouvé, statut Discord inclus.')
+
 android {
     namespace = "io.github.spacer3154.westgo"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -36,6 +43,20 @@ android {
             }
         }
     }
+    if (hasDiscordSdk) {
+        defaultConfig {
+            // Le SDK Discord n'est embarqué que pour les téléphones ARM (taille de l'APK).
+            ndk { abiFilters 'arm64-v8a', 'armeabi-v7a' }
+            externalNativeBuild { cmake { arguments "-DDISCORD_SDK=${discordSdk.absolutePath}" } }
+        }
+        externalNativeBuild { cmake { path file('src/discord/cpp/CMakeLists.txt') } }
+        sourceSets {
+            main {
+                java.srcDirs += 'src/discord/java'
+                jniLibs.srcDirs += 'discord/sdk/jni'
+            }
+        }
+    }
     buildTypes {
         release {
             if (ksPath) {
@@ -53,6 +74,7 @@ dependencies {
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation project(':capacitor-android')
+    if (hasDiscordSdk) implementation fileTree(dir: 'discord/sdk/libs', include: ['*.jar'])
     testImplementation "junit:junit:$junitVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"

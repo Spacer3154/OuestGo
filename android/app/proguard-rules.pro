@@ -23,3 +23,8 @@
 # Plugins Capacitor (réflexion sur @CapacitorPlugin / @PluginMethod)
 -keep @com.getcapacitor.annotation.CapacitorPlugin public class * { *; }
 -keepclassmembers class * { @com.getcapacitor.PluginMethod public <methods>; }
+
+# Discord Social SDK (statut Discord) : classes appelées depuis le code natif
+-keep class com.discord.** { *; }
+-dontwarn com.discord.**
+-keepclasseswithmembernames class io.github.spacer3154.westgo.** { native <methods>; }
