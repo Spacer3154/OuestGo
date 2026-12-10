@@ -6,18 +6,12 @@ jobs:
     steps:
       - name: probe
         run: |
-          K=152c60f3-5c40-4ce0-951c-54a1db3de767
-          code() { curl -s -m 20 -o /tmp/b -w "%{http_code}" "$1" -H "x-api-key: $K" -H "Accept: application/json"; }
-          for base in \
-            "https://prod.instant-system.com" \
-            "https://api.instant-system.com" \
-            "https://gateway.instant-system.com" ; do
-            for pre in "" "core/" "api/" "v1/" "v2/" "v3/" "v4/" "ws/" "is-core/" "is-live/" "live/" "mobile/" "apigw/" "gateway/" "rest/" "apiv3/" ; do
-              u="$base/${pre}networks/63/disruptions"
-              c=$(code "$u")
-              line=$(head -c 120 /tmp/b | tr -d '\n')
-              [ "$c" = "404" ] && [ "${line#*Route Not Found}" != "$line" ] && continue
-              echo "$c  $u  ::  $line"
-            done
+          U="https://prod.instant-system.com/api/networks/63/disruptions"
+          for K in 9be5bb3366be86e8c4e20d48d88af387 695CD8F7BCF98798F89C2B02E74BAC ; do
+            echo "===== key $K ====="
+            c=$(curl -s -m 25 -o /tmp/b -w "%{http_code}" "$U" -H "x-api-key: $K" -H "Accept: application/json" -H "Accept-Language: fr")
+            echo "HTTP $c"; head -c 400 /tmp/b; echo
           done
-          echo "=== DONE ==="
+          echo "=== if 200, full body saved ==="
+          curl -s -m 25 "$U" -H "x-api-key: 9be5bb3366be86e8c4e20d48d88af387" -H "Accept: application/json" -H "Accept-Language: fr" > /tmp/full.json
+          wc -c /tmp/full.json; echo "--- first 4000 ---"; head -c 4000 /tmp/full.json
