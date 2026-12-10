@@ -1,6 +1,6 @@
 // WestGo : application à écrans (accueil, horaires, fiches arrêt et ligne, carte, favoris…).
 // Tous les réseaux sont fusionnés : on charge ceux autour de l'utilisateur ou de la carte.
-import { loadCalendar, loadDepartures, loadFile } from './data.js';
+import { loadCalendar, loadDepartures, loadFile, normalize } from './data.js';
 import {
   nets, initNetworks, ensure, onNetworkLoaded, loadNear, loadAll, allLoaded, networksAt, networksInBounds,
   nearbyPlaces, searchPlaces, areaName, communeOf, searchStops, searchLines, placeFor, placeRoutes, distance, formatDistance,
@@ -13,11 +13,11 @@ import { nextDepartures } from './schedule.js';
 import { lineData, nextPassages, estimateVehicles, vehicleCoord, hhmm } from './lines.js';
 import { checkForUpdate } from './update.js';
 import { loadAlerts, alertsForRoute, hasAlertsSource, closedStops, isStopClosed } from './alerts.js';
-import { liveVehicles, hasLiveVehicles, placeLive } from './realtime.js';
+import { liveVehicles, hasLiveVehicles, placeLive, liveDepartures, hasLiveDepartures } from './realtime.js';
 import { presenceSupported, isPresenceEnabled, setPresenceEnabled } from './presence.js';
 import { h, icon, badge, badges, waitLabel, isMajorType, isTramType } from './ui.js';
 
-const VERSION = '0.2.8';
+const VERSION = '0.2.10';
 
 // replaceChildren/append affichent « null » pour un enfant absent : on ignore null, undefined et false.
 for (const proto of [Element.prototype, DocumentFragment.prototype]) {
@@ -271,20 +271,66 @@ function spinner(text = 'Chargement…') {
 // ---------- Prochains départs d'un lieu ----------
 async function placeDepartures(place, now = new Date()) {
   const groups = new Map();
+  let anyLive = false;
   await Promise.all(place.members.map(async ({ net, stop }) => {
-    const [cal, deps] = await Promise.all([loadCalendar(net).catch(() => null), loadDepartures(net, stop.id).catch(() => null)]);
-    for (const d of nextDepartures(cal, deps, now, 400)) {
+    const [cal, deps, live] = await Promise.all([
+      loadCalendar(net).catch(() => null),
+      loadDepartures(net, stop.id).catch(() => null),
+      hasLiveDepartures(net) ? Promise.race([liveDepartures(net, stop.stop_ids || [stop.id], now).catch(() => null), new Promise((r) => setTimeout(() => r(null), 4000))]) : null,
+    ]);
+    // un bus en retard peut être « passé » en théorie : on regarde 20 min en arrière (sans changer de jour)
+    const back = Math.min(20, now.getHours() * 60 + now.getMinutes());
+    const list = nextDepartures(cal, deps, new Date(now.getTime() - back * 60000), 600);
+    applyLive(list, live || [], now);
+    if (live) anyLive = true;
+    for (const d of list) {
+      if (d.waitMin < 0) continue;
       if (d.waitMin > 240) continue;
       const key = `${net.id}|${d.routeId}|${d.headsign}`;
       if (!groups.has(key)) groups.set(key, { net, stop, route: net.routesById.get(d.routeId), routeId: d.routeId, headsign: d.headsign, times: [] });
       groups.get(key).times.push(d);
     }
   }));
+  for (const g of groups.values()) g.times.sort((a, b) => a.rel - b.rel);
   const netOrder = new Map(place.members.map((m, i) => [m.net.id, i]));
-  return [...groups.values()].sort((a, b) =>
+  const out = [...groups.values()].sort((a, b) =>
     netOrder.get(a.net.id) - netOrder.get(b.net.id) ||
     (a.net.routeOrder.get(a.routeId) ?? 1e9) - (b.net.routeOrder.get(b.routeId) ?? 1e9) ||
     a.headsign.localeCompare(b.headsign, 'fr'));
+  out.live = anyLive;
+  return out;
+}
+
+// Remplace l'heure théorique par l'heure en direct quand le flux TripUpdates la donne.
+function applyLive(list, live, now) {
+  const nowMin = now.getHours() * 60 + now.getMinutes() + now.getSeconds() / 60;
+  const used = new Set();
+  const take = (d, k) => {
+    used.add(k);
+    d.rel = live[k].rel;
+    d.live = true;
+  };
+  // 1) avec le retard : heure théorique identique (à la minute près)
+  for (const d of list) {
+    const k = live.findIndex((l, i) => !used.has(i) && l.routeId === d.routeId && l.sched != null && Math.abs(l.sched - d.rel) <= 1);
+    if (k >= 0) take(d, k);
+  }
+  // 2) sans retard : passage en direct le plus proche de la même ligne (15 min au plus)
+  for (const d of list) {
+    if (d.live) continue;
+    let best = -1;
+    live.forEach((l, i) => {
+      if (used.has(i) || l.routeId !== d.routeId || l.sched != null || Math.abs(l.rel - d.rel) > 15) return;
+      if (best < 0 || Math.abs(l.rel - d.rel) < Math.abs(live[best].rel - d.rel)) best = i;
+    });
+    if (best >= 0) take(d, best);
+  }
+  const pad2 = (n) => String(n).padStart(2, '0');
+  for (const d of list) {
+    d.waitMin = Math.floor(d.rel - nowMin);
+    const m = Math.round(d.rel);
+    d.time = `${pad2(Math.floor(m / 60) % 24)}:${pad2(((m % 60) + 60) % 60)}`;
+  }
 }
 
 // ---------- Accueil ----------
@@ -472,6 +518,15 @@ function networkSection(net, open) {
     list);
 }
 
+const MODE_GROUPS = [
+  ['Tram et métro', (t) => t === 0 || t === 1 || t === 5 || t === 7 || t === 12 || (t >= 400 && t < 500) || (t >= 900 && t < 1000)],
+  ['Trains', (t) => t === 2 || (t >= 100 && t < 200)],
+  ['Bateaux', (t) => t === 4 || (t >= 1000 && t < 1300)],
+  ['Téléphérique', (t) => t === 6 || (t >= 1300 && t < 1400)],
+  ['Cars', (t) => t >= 200 && t < 300],
+  ['Bus', () => true],
+];
+
 async function renderNetwork(id, _q, alive) {
   const meta = nets.byId.get(id);
   header({ title: meta?.name || 'Réseau', back: true });
@@ -479,10 +534,34 @@ async function renderNetwork(id, _q, alive) {
   view.append(spinner());
   const net = await ensure(id);
   if (!alive()) return;
+  const info = [
+    net.city ? h('div', icon('pin', { size: 18 }), net.city) : null,
+    h('div', icon('bus', { size: 18 }), `${net.routes.length} lignes · ${net.stops.length} arrêts`),
+    net.feed_end ? h('div', icon('clock', { size: 18 }), `Horaires valables jusqu'au ${new Date(net.feed_end).toLocaleDateString('fr-FR')}`) : null,
+    h('div', icon('info', { size: 18 }), hasRealtime(meta || net) ? 'Positions et passages en temps réel' : 'Horaires théoriques (pas de temps réel publié)'),
+    hasTraffic(meta || net) ? h('div', icon('info', { size: 18 }), 'Info trafic disponible sur chaque ligne') : null,
+  ];
+  const q = h('input.search-input', { type: 'search', placeholder: 'Numéro ou nom de ligne', 'aria-label': 'Rechercher une ligne' });
+  const body = h('div');
   view.replaceChildren(
-    h('p.small.muted.pad', [net.city, net.feed_end ? `Horaires valables jusqu'au ${new Date(net.feed_end).toLocaleDateString('fr-FR')}` : null].filter(Boolean).join(' · ')),
-    h('ul.list', net.routes.map((r) => lineRow(net, r))),
-  );
+    h('div.net-card', netAvatar(meta || net), h('div', h('h2', net.name), h('div.net-info', info))),
+    h('div.search-bar.pad-x', icon('search', { size: 20 }), q),
+    body);
+  const draw = () => {
+    const term = normalize(q.value.trim());
+    const routes = term ? net.routes.filter((r) => normalize(`${r.short_name || ''} ${r.long_name || ''}`).includes(term)) : net.routes;
+    const groups = new Map(MODE_GROUPS.map(([name]) => [name, []]));
+    for (const r of routes) {
+      const t = Number(r.type ?? 3);
+      groups.get(MODE_GROUPS.find(([, test]) => test(t))[0]).push(r);
+    }
+    body.replaceChildren(...[...groups].filter(([, l]) => l.length).map(([name, l]) => h('section',
+      h('div.section-head.pad-x', h('h2', name), h('span.count', String(l.length))),
+      h('ul.list', l.map((r) => lineRow(net, r))))),
+    routes.length ? null : h('p.empty', 'Aucune ligne ne correspond.'));
+  };
+  q.addEventListener('input', draw);
+  draw();
 }
 
 // ---------- Fiche arrêt ----------
@@ -522,13 +601,16 @@ async function renderStop(netId, stopId, _query, alive) {
     dist != null ? h('span.small.muted', `à ${formatDistance(dist)}`) : null,
   );
   const list = h('ul.list.deps');
-  const note = h('p.small.muted.pad', 'Horaires théoriques');
-  view.replaceChildren(actions, h('h2.list-title', 'Sélectionner une ligne'), list, note);
+  const note = h('p.small.muted.pad.dep-note', 'Horaires théoriques');
+  view.replaceChildren(actions, h('div.deps-head', h('h2.list-title', 'Lignes'), h('div.waits', h('span', 'Prochain'), h('span', 'Suivant'))), list, note);
 
   const open = new Set();
   const draw = async () => {
     const groups = await placeDepartures(place);
     if (!alive()) return;
+    note.replaceChildren(...(groups.live
+      ? [liveIcon(), ' Horaires en direct quand l\'icône est affichée, sinon théoriques.']
+      : ['Horaires théoriques']));
     if (!groups.length) {
       list.replaceChildren(h('li.empty', 'Aucun départ dans les 4 prochaines heures.'));
       const routes = placeRoutes(place);
@@ -541,12 +623,12 @@ async function renderStop(netId, stopId, _query, alive) {
       const row = h('li.dep' + (open.has(k) ? '.open' : ''),
         h('button.row', { type: 'button', 'aria-expanded': String(open.has(k)), onclick: () => { open.has(k) ? open.delete(k) : open.add(k); draw(); } },
           badge(g.route),
-          h('div.row-main', h('div.row-title', '→ ', g.headsign), second ? h('div.row-sub', `puis ${waitLabel(second.waitMin, second.time)}`) : null),
-          h('span.wait', { class: first.waitMin < 60 ? 'wait soon' : 'wait' }, waitLabel(first.waitMin, first.time)),
+          h('div.row-main', h('div.row-title', '→ ', g.headsign)),
+          h('div.waits', waitCell(first), waitCell(second)),
           icon('chevron', { cls: 'chev' }),
         ),
         open.has(k) ? h('div.dep-more',
-          h('div.times', g.times.slice(0, 12).map((t) => h('span.time', t.time))),
+          timeGrid(g.times),
           h('a.link', { href: lineHref(g.net.id, g.routeId, `?arret=${encodeURIComponent(g.stop.id)}&dir=${encodeURIComponent(g.headsign)}`) }, 'Voir la ligne et les véhicules →'),
         ) : null,
       );
@@ -556,6 +638,38 @@ async function renderStop(netId, stopId, _query, alive) {
   await draw();
   const timer = setInterval(draw, 30_000);
   app.cleanup.push(() => clearInterval(timer));
+}
+
+// Icône « en direct » (ondes animées), comme dans les applis des réseaux.
+function liveIcon() {
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('class', 'live-ico');
+  svg.setAttribute('aria-label', 'en direct');
+  for (const [d, i] of [['M3 13a1 1 0 1 0 0 .01', 0], ['M3 9a4 4 0 0 1 4 4', 1], ['M3 5a8 8 0 0 1 8 8', 2]]) {
+    const p = document.createElementNS(NS, 'path');
+    p.setAttribute('d', d);
+    p.setAttribute('class', `w${i}`);
+    svg.append(p);
+  }
+  return svg;
+}
+
+function waitCell(t) {
+  if (!t) return h('span.wcell.empty');
+  return h(`span.wcell${t.live ? '.live' : ''}${t.waitMin < 60 ? '.soon' : ''}`, waitLabel(t.waitMin, t.time), t.live ? liveIcon() : null);
+}
+
+// Grille des prochains passages : une ligne par heure, les minutes en colonnes.
+function timeGrid(times) {
+  const byHour = new Map();
+  for (const t of times.slice(0, 40)) {
+    const [hh, mm] = t.time.split(':');
+    if (!byHour.has(hh)) byHour.set(hh, []);
+    byHour.get(hh).push(h(`span.tg-min${t.live ? '.live' : ''}`, mm));
+  }
+  return h('div.tgrid', [...byHour].map(([hh, mins]) => h('div.tg-row', h('span.tg-h', `${hh} h`), h('div.tg-mins', mins))));
 }
 
 // ---------- Fiche ligne ----------
@@ -1372,24 +1486,79 @@ async function renderFavorites(_query, alive) {
   if (!alive()) return;
   const stops = favs.filter((f) => f.type !== 'line');
   const lines = favs.filter((f) => f.type === 'line');
-  const stopList = h('ul.list');
-  const lineList = h('ul.list');
-  const remove = (f, li) => h('button.icon-btn', { type: 'button', 'aria-label': `Retirer ${f.name}`, onclick: async (e) => { e.preventDefault(); await removeFavorite(f.key); li.remove(); } }, icon('close', { size: 18 }));
+  const removeBtn = (f, el) => h('button.icon-btn.fav-remove', {
+    type: 'button', 'aria-label': `Retirer ${f.name} des favoris`, title: 'Retirer des favoris',
+    onclick: async (e) => {
+      e.preventDefault(); e.stopPropagation();
+      await removeFavorite(f.key);
+      el.remove();
+      toast(`${f.name} retiré des favoris`);
+    },
+  }, icon('star', { filled: true, size: 20 }));
+
+  // Arrêts : carte avec les prochains passages de chaque ligne (en direct quand c'est possible)
+  const stopCards = h('div.fav-grid');
+  const refreshers = [];
   for (const f of stops) {
-    const li = h('li');
-    li.append(h('div.row', h('a.row-main', { href: `#/arret/${encodeURIComponent(f.networkId)}/${encodeURIComponent(f.stopId)}` }, h('div.row-title', f.name), h('div.row-sub', nets.byId.get(f.networkId)?.name || '')), remove(f, li)));
-    stopList.append(li);
+    const body = h('div.fav-deps', spinner(''));
+    const sub = h('div.row-sub', nets.byId.get(f.networkId)?.name || '');
+    const card = h('section.fav-stop',
+      h('div.fav-head',
+        h('span.fav-ico', icon('pin', { size: 20 })),
+        h('a.fav-title', { href: `#/arret/${encodeURIComponent(f.networkId)}/${encodeURIComponent(f.stopId)}` }, h('div.row-title', f.name), sub),
+      ),
+      body,
+    );
+    card.querySelector('.fav-head').append(removeBtn(f, card));
+    stopCards.append(card);
+    const fill = async () => {
+      try {
+        await ensure(f.networkId);
+        const place = placeFor(f.networkId, f.stopId);
+        if (!place) { body.replaceChildren(h('p.small.muted', 'Arrêt introuvable dans les données actuelles.')); return; }
+        if (!sub.dataset.done) { sub.replaceWith(placeSubtitle(place, 'div.row-sub')); sub.dataset.done = '1'; }
+        const groups = await placeDepartures(place);
+        if (!alive()) return;
+        body.replaceChildren(groups.length
+          ? h('ul.fav-dep-list', groups.slice(0, 5).map((g) => h('li', h('a.fav-dep', { href: lineHref(g.net.id, g.routeId, `?arret=${encodeURIComponent(g.stop.id)}&dir=${encodeURIComponent(g.headsign)}`) },
+            badge(g.route), h('span.headsign', '→ ', g.headsign), h('div.waits', waitCell(g.times[0]), waitCell(g.times[1]))))))
+          : h('p.small.muted', 'Aucun départ dans les 4 prochaines heures.'),
+          groups.length > 5 ? h('a.link.small', { href: `#/arret/${encodeURIComponent(f.networkId)}/${encodeURIComponent(f.stopId)}` }, `Voir les ${groups.length} directions →`) : null);
+      } catch { body.replaceChildren(h('p.small.muted', 'Horaires indisponibles.')); }
+    };
+    refreshers.push(fill);
+    fill();
   }
+  const timer = setInterval(() => refreshers.forEach((fn) => fn()), 30_000);
+  app.cleanup.push(() => clearInterval(timer));
+
+  // Lignes : carte avec accès direct aux onglets et pastille Info trafic
+  const lineCards = h('div.fav-grid');
   for (const f of lines) {
-    const li = h('li');
     const b = h('span.badge', f.name);
-    li.append(h('div.row', b, h('a.row-main', { href: lineHref(f.networkId, f.routeId) }, h('div.row-title', f.name), h('div.row-sub', nets.byId.get(f.networkId)?.name || '')), remove(f, li)));
-    lineList.append(li);
-    ensure(f.networkId).then((net) => {
+    const title = h('div.row-title', f.name);
+    const alertBox = h('span.fav-alert');
+    const card = h('section.fav-line',
+      h('div.fav-head', b, h('a.fav-title', { href: lineHref(f.networkId, f.routeId) }, title, h('div.row-sub', nets.byId.get(f.networkId)?.name || ''))),
+      h('div.fav-actions',
+        h('a.fav-act', { href: lineHref(f.networkId, f.routeId) }, icon('clock', { size: 18 }), 'Horaires'),
+        h('a.fav-act', { href: lineHref(f.networkId, f.routeId, '/plan') }, icon('map', { size: 18 }), 'Plan'),
+        h('a.fav-act', { href: lineHref(f.networkId, f.routeId, '/info') }, icon('info', { size: 18 }), 'Info trafic', alertBox),
+      ),
+    );
+    card.querySelector('.fav-head').append(removeBtn(f, card));
+    lineCards.append(card);
+    ensure(f.networkId).then(async (net) => {
       const r = net.routesById.get(f.routeId);
-      if (r) { b.replaceWith(badge(r)); li.querySelector('.row-title').textContent = r.long_name || r.short_name; }
+      if (!r) return;
+      b.replaceWith(badge(r, { big: true }));
+      title.textContent = r.long_name || `Ligne ${r.short_name}`;
+      const all = await loadAlerts(net).catch(() => null);
+      const n = alertsForRoute(all, r).filter((a) => a.current).length;
+      if (n) { alertBox.textContent = String(n); alertBox.classList.add('on'); }
     }).catch(() => {});
   }
+
   const file = h('input', { type: 'file', accept: 'application/json,.json', hidden: true });
   file.addEventListener('change', async () => {
     try {
@@ -1398,17 +1567,22 @@ async function renderFavorites(_query, alive) {
       router();
     } catch (e) { toast(`Import impossible : ${e.message}`); }
   });
+  const empty = (ic, title, text, href, cta) => h('div.fav-empty', h('span.fav-empty-ico', icon(ic, { size: 28 })), h('div', h('strong', title), h('p.small.muted', text), h('a.link', { href }, cta)));
   view.append(
-    h('h2.list-title', 'Arrêts'), stops.length ? stopList : h('p.empty.small', 'Aucun arrêt favori. Touchez l\'étoile d\'une fiche arrêt.'),
-    h('h2.list-title', 'Lignes'), lines.length ? lineList : h('p.empty.small', 'Aucune ligne favorite. Touchez l\'étoile d\'une fiche ligne.'),
-    h('div.actions-row.pad',
-      h('button.btn.btn-ghost', { type: 'button', onclick: async () => {
-        const blob = new Blob([await exportFavorites()], { type: 'application/json' });
-        const a = h('a', { href: URL.createObjectURL(blob), download: 'westgo-favoris.json' });
-        a.click();
-      } }, icon('download', { size: 18 }), 'Exporter'),
-      h('button.btn.btn-ghost', { type: 'button', onclick: () => file.click() }, icon('upload', { size: 18 }), 'Importer'),
-      file),
+    h('div.section-head.pad-x', h('h2', 'Arrêts'), h('span.count', String(stops.length))),
+    stops.length ? stopCards : empty('pin', 'Aucun arrêt favori', 'Touchez l\'étoile en haut d\'une fiche arrêt : ses prochains passages s\'afficheront ici.', '#/horaires/arrets', 'Chercher un arrêt →'),
+    h('div.section-head.pad-x', h('h2', 'Lignes'), h('span.count', String(lines.length))),
+    lines.length ? lineCards : empty('bus', 'Aucune ligne favorite', 'Touchez l\'étoile d\'une fiche ligne pour y accéder en un geste.', '#/horaires/lignes', 'Voir les lignes →'),
+    h('section.fav-backup',
+      h('h3', 'Sauvegarde'),
+      h('p.small.muted', 'Vos favoris restent sur ce téléphone. Exportez-les pour les garder ou les copier sur un autre appareil.'),
+      h('div.actions-row',
+        h('button.btn.btn-ghost', { type: 'button', onclick: async () => {
+          const blob = new Blob([await exportFavorites()], { type: 'application/json' });
+          h('a', { href: URL.createObjectURL(blob), download: 'westgo-favoris.json' }).click();
+        } }, icon('download', { size: 18 }), 'Exporter'),
+        h('button.btn.btn-ghost', { type: 'button', onclick: () => file.click() }, icon('upload', { size: 18 }), 'Importer'),
+        file)),
   );
 }
 
@@ -1474,21 +1648,70 @@ async function renderItinerary(query, alive) {
 
 // ---------- Réseaux et À propos ----------
 const REGIONS = { bretagne: 'Bretagne', normandie: 'Normandie', 'pays-de-la-loire': 'Pays de la Loire', national: 'National' };
-function renderNetworks() {
+const hasRealtime = (n) => !!(n.realtime?.vehicles || n.realtime?.trip_updates);
+const hasTraffic = (n) => !!(n.realtime?.alerts_json || n.realtime?.alerts || n.files?.alerts);
+
+function netAvatar(n) {
+  const letters = (n.name || '?').replace(/[^\p{L}\p{N} ]/gu, '').split(/\s+/).filter(Boolean);
+  const txt = (letters.length > 1 ? letters[0][0] + letters[1][0] : (letters[0] || '?').slice(0, 2)).toUpperCase();
+  let hash = 0;
+  for (const ch of n.id) hash = (hash * 31 + ch.charCodeAt(0)) % 360;
+  return h('span.net-avatar', { style: { background: `hsl(${hash} 55% 38%)` } }, txt);
+}
+
+function netRow(n) {
+  const tags = [
+    hasRealtime(n) ? h('span.net-tag.live', 'Temps réel') : null,
+    hasTraffic(n) ? h('span.net-tag', 'Info trafic') : null,
+  ];
+  return h('li', h('a.row.net-row', { href: `#/reseau/${encodeURIComponent(n.id)}` },
+    netAvatar(n),
+    h('div.row-main',
+      h('div.row-title', n.name),
+      h('div.row-sub', [n.city, n.counts ? `${n.counts.routes} lignes · ${n.counts.stops} arrêts` : null].filter(Boolean).join(' · ')),
+      h('div.net-tags', tags)),
+    icon('chevron', { cls: 'chev' })));
+}
+
+function renderNetworks(_query, alive) {
   header({ title: 'Réseaux' });
   const view = $('view');
-  const byRegion = new Map();
-  for (const n of nets.index.networks) {
-    const r = REGIONS[n.region] || 'Autres';
-    if (!byRegion.has(r)) byRegion.set(r, []);
-    byRegion.get(r).push(n);
+  const all = nets.index.networks;
+  const q = h('input.search-input', { type: 'search', placeholder: 'Rechercher un réseau ou une ville', 'aria-label': 'Rechercher un réseau' });
+  const near = h('div');
+  const body = h('div');
+  const nLive = all.filter(hasRealtime).length;
+  view.append(
+    h('div.net-hero',
+      h('p', h('strong', `${all.length} réseaux`), ' réunis dans WestGo : pas besoin d\'en choisir un, l\'app passe de l\'un à l\'autre toute seule.'),
+      h('div.net-stats',
+        h('div', h('strong', String(all.length)), h('span', 'réseaux')),
+        h('div', h('strong', String(all.reduce((t, n) => t + (n.counts?.routes || 0), 0))), h('span', 'lignes')),
+        h('div', h('strong', String(nLive)), h('span', 'en temps réel')))),
+    h('div.search-bar.pad-x', icon('search', { size: 20 }), q),
+    near, body);
+
+  const p = app.position?.real ? app.position : null;
+  if (p) {
+    const here = networksAt(p.lon, p.lat, 0.02);
+    if (here.length) near.append(h('h2.list-title', 'Autour de vous'), h('ul.list', here.map(netRow)));
   }
-  view.append(h('p.small.muted.pad', `${nets.index.networks.length} réseaux, tous réunis dans WestGo : pas besoin d'en choisir un.`));
-  for (const [r, list] of byRegion) {
-    view.append(h('h2.list-title', r), h('ul.list', list.map((n) => h('li', h('a.row', { href: `#/reseau/${encodeURIComponent(n.id)}` },
-      h('div.row-main', h('div.row-title', n.name), h('div.row-sub', [n.city, n.counts ? `${n.counts.routes} lignes · ${n.counts.stops} arrêts` : null].filter(Boolean).join(' · '))),
-      icon('chevron', { cls: 'chev' }))))));
-  }
+  const draw = () => {
+    const term = normalize(q.value.trim());
+    const list = term ? all.filter((n) => normalize(`${n.name} ${n.city || ''} ${n.id}`).includes(term)) : all;
+    near.hidden = !!term;
+    const byRegion = new Map();
+    for (const n of list) {
+      const r = REGIONS[n.region] || 'Autres';
+      if (!byRegion.has(r)) byRegion.set(r, []);
+      byRegion.get(r).push(n);
+    }
+    body.replaceChildren(...(list.length ? [...byRegion].map(([r, l]) => h('details.netsec', { open: true },
+      h('summary', h('span.netsec-name', r), h('span.count', String(l.length))),
+      h('ul.list', l.sort((a, b) => a.name.localeCompare(b.name, 'fr')).map(netRow)))) : [h('p.empty', 'Aucun réseau ne correspond.')]));
+  };
+  q.addEventListener('input', draw);
+  draw();
 }
 
 function renderAbout() {
