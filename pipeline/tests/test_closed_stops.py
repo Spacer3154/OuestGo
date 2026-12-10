@@ -54,6 +54,20 @@ class ClosedStopsTest(unittest.TestCase):
         b = alert("Arrêts non desservis : Chemin aux Bœufs.", ["L3"])
         self.assertEqual(self.closed(b), ["H1"])
 
+    def test_astuce_forms(self):
+        # intitulé sans deux-points, plage après l'intitulé, suppression, décalage de quelques mètres
+        a = alert("Déviation dans les deux sens. Arrêts non desservis de Lorraine à Géricault.", ["08"])
+        self.assertEqual(self.closed(a), ["D1", "E1", "F1"])
+        b = alert("Travaux. Arrêts non desservis Carpiquet Mairie Arrêts reportés Centre Aquatique.", ["L3"], effect=None)
+        self.assertEqual(self.closed(b), ["A1", "A2"])
+        c = alert("En raison de travaux, l'arrêt Carpiquet Mairie direction Caen est supprimé.", ["L3"], effect=None)
+        self.assertEqual(self.closed(c), ["A1", "A2"])
+        d = alert("En raison de travaux, l'arrêt Carpiquet Mairie est reporté 100 mètres avant.", ["L3"], effect=None)
+        self.assertEqual(self.closed(d), [])
+        e = alert("Arrêts non desservis : Carpiquet Mairie", ["L3"])
+        e["title"] = "Le 10.12, reprise du parcours normal"
+        self.assertEqual(self.closed(e), [])
+
     def test_not_closing(self):
         a = alert("Tous les arrêts sont desservis mais risque de retard.", ["08"])
         self.assertEqual(self.closed(a), [])
