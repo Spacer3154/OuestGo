@@ -35,14 +35,20 @@ function project(p, a, b) {
 }
 
 // Avancement le long d'une suite d'arrêts (0 = premier arrêt, n-1 = dernier), à partir de `from`.
+// On cherche d'abord sur les prochains segments ; si la position n'y colle pas (guidage lancé en route,
+// GPS coupé quelques minutes, écran éteint), on cherche sur tout le reste de la ligne pour rattraper.
 function progressOnPath(p, pts, from = 0) {
-  let best = null;
+  let near = null;
+  let all = null;
   const start = Math.max(0, Math.floor(from));
-  for (let k = start; k < pts.length - 1 && k <= start + 6; k++) {
+  for (let k = start; k < pts.length - 1; k++) {
     const r = project(p, pts[k], pts[k + 1]);
-    if (!best || r.d < best.d) best = { progress: k + r.t, d: r.d };
+    const cand = { progress: k + r.t, d: r.d };
+    if (k <= start + 3 && (!near || r.d < near.d)) near = cand;
+    if (!all || r.d < all.d) all = cand;
   }
-  return best;
+  if (!near) return all;
+  return near.d <= 120 || !all || all.d >= near.d ? near : all;
 }
 
 // Avancement théorique d'après les horaires (minutes depuis minuit du jour du trajet).
@@ -509,8 +515,7 @@ class Guidance {
       m.icon = this.ui.ICON[s.leg.route.type] || '🚌';
       m.title = left <= 1 ? `Descendez au prochain arrêt : ${s.target.name}` : `Descente à ${s.target.name}`;
       m.big = left <= 1 ? 'Prochain arrêt' : `${left} arrêts`;
-      // le prochain arrêt est mis en avant dans le défilement des arrêts, sous la carte
-      if (left > 1 && !this.sivItems) m.lines.push(`Prochain arrêt : ${nextStop.name}`);
+      if (left > 1) m.lines.push(`Prochain arrêt : ${nextStop.name}`);
       m.lines.push(`Arrivée prévue ${fmtTime(s.leg.arr)}`);
       if (!gps) m.lines.push('Position estimée d\'après les horaires.');
       else if (this.offLine) m.lines.push('Position éloignée de la ligne : avancement estimé.');
