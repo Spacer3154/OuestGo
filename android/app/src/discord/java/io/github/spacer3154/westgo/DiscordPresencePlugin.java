@@ -40,7 +40,7 @@ public class DiscordPresencePlugin extends Plugin {
 
     private HandlerThread thread;
     private Handler worker;
-    private boolean started = false;
+    private volatile boolean started = false;
 
     private final Runnable callbacks = new Runnable() {
         @Override
@@ -87,19 +87,22 @@ public class DiscordPresencePlugin extends Plugin {
         final String state = call.getString("state", "");
         final long start = call.getData().optLong("start", 0);
         final long end = call.getData().optLong("end", 0);
+        final Runnable send = () -> worker.post(() -> {
+            try {
+                nativeSet(utf8("WestGo"), utf8(details), utf8(state), utf8(IMAGE), utf8("WestGo, transports du Grand Ouest"), start, end);
+            } catch (Throwable t) {
+                Log.w(TAG, "Statut Discord", t);
+            }
+        });
+        if (started) {
+            // Déjà démarré : rien à faire sur le fil principal (il doit rester libre pour l'interface).
+            send.run();
+            call.resolve();
+            return;
+        }
         getActivity().runOnUiThread(() -> {
             // setEngineActivity doit recevoir l'activité depuis le fil principal.
-            if (!ensureStartedOnMain()) {
-                call.resolve();
-                return;
-            }
-            worker.post(() -> {
-                try {
-                    nativeSet(utf8("WestGo"), utf8(details), utf8(state), utf8(IMAGE), utf8("WestGo, transports du Grand Ouest"), start, end);
-                } catch (Throwable t) {
-                    Log.w(TAG, "Statut Discord", t);
-                }
-            });
+            if (ensureStartedOnMain()) send.run();
             call.resolve();
         });
     }
