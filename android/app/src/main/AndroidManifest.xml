@@ -20,6 +20,12 @@
             </intent-filter>
         </activity>
 
+        <!-- Guidage : position GPS en arrière-plan pendant un trajet (notification « Guidage en cours ») -->
+        <service
+            android:name=".GuidanceService"
+            android:exported="false"
+            android:foregroundServiceType="location" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
@@ -35,6 +41,11 @@
     <!-- Position : arrêts à proximité et centrage de la carte (demandée à l'utilisateur à la première utilisation) -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <!-- Guidage en arrière-plan : service de premier plan « localisation », sa notification, alertes -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.VIBRATE" />
     <!-- Mise à jour intégrée : ouvrir l'installeur Android sur l'APK téléchargée (avec accord de l'utilisateur) -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />

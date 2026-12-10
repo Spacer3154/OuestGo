@@ -16,6 +16,7 @@
 import { distanceM, walkMinutes, fmtTime } from './raptor.js';
 import { getSetting, setSetting } from './db.js';
 import { setPresence, clearPresence } from './presence.js';
+import { backgroundSupported, startBackground, updateBackground, nativeAlert, nativeSilence, stopBackground } from './background.js';
 
 const GPS_FRESH_MS = 45000;
 const ARRIVE_M = 35;
@@ -129,9 +130,12 @@ function beep(times = 2) {
   } catch { /* pas d'audio */ }
 }
 
-const canSpeak = () => 'speechSynthesis' in window && typeof SpeechSynthesisUtterance === 'function';
+// Dans l'APK, la voix passe par la synthèse vocale d'Android (la WebView n'a pas speechSynthesis).
+const webSpeech = () => 'speechSynthesis' in window && typeof SpeechSynthesisUtterance === 'function';
+const canSpeak = () => backgroundSupported() || webSpeech();
 function speak(text) {
-  if (!canSpeak()) return;
+  if (backgroundSupported()) { nativeAlert({ text, speak: true, vibrate: false }); return; }
+  if (!webSpeech()) return;
   try {
     speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(text);
@@ -180,13 +184,7 @@ class Guidance {
   async start() {
     this.buildPanel();
     getSetting(VOICE_KEY).then((v) => { if (v != null) { this.voice = v && canSpeak(); this.updateVoiceBtn(); } }).catch(() => {});
-    if ('geolocation' in navigator) {
-      this.watchId = navigator.geolocation.watchPosition(
-        (pos) => this.onFix({ lat: pos.coords.latitude, lon: pos.coords.longitude, accuracy: pos.coords.accuracy || 50, heading: pos.coords.heading, at: Date.now() }),
-        (err) => { this.gpsError = err.code === 1 ? 'denied' : 'unavailable'; this.update(); },
-        { enableHighAccuracy: true, maximumAge: 5000, timeout: 30000 },
-      );
-    } else this.gpsError = 'unavailable';
+    this.startGps();
     this.timer = setInterval(() => this.tick(), 5000);
     this.keepAwake();
     this.onVisible = () => { if (document.visibilityState === 'visible') { this.keepAwake(); this.tick(); } };
@@ -197,15 +195,51 @@ class Guidance {
     this.updatePresence();
   }
 
+  // Position : service Android en arrière-plan dans l'APK, sinon navigator.geolocation (app visible seulement).
+  async startGps() {
+    if (backgroundSupported()) {
+      const r = await startBackground({
+        title: 'Guidage WestGo',
+        text: `Trajet vers ${this.to.label}`,
+        onFix: (f) => { if (!this.stopped) this.onFix({ ...f, accuracy: f.accuracy || 50, at: Date.now() }); },
+        onStop: () => { if (!this.stopped) this.onExit(); },
+      });
+      if (r.ok) {
+        this.bgHandles = r.handles;
+        if (this.stopped) { stopBackground(this.bgHandles); return; }
+        this.lastKey = ''; // envoie le texte de l'étape en cours à la notification
+        this.update();
+        return;
+      }
+      if (this.stopped) return;
+      if (r.reason === 'denied') { this.gpsError = 'denied'; this.update(); return; }
+    }
+    if ('geolocation' in navigator) {
+      this.watchId = navigator.geolocation.watchPosition(
+        (pos) => this.onFix({ lat: pos.coords.latitude, lon: pos.coords.longitude, accuracy: pos.coords.accuracy || 50, heading: pos.coords.heading, at: Date.now() }),
+        (err) => { this.gpsError = err.code === 1 ? 'denied' : 'unavailable'; this.update(); },
+        { enableHighAccuracy: true, maximumAge: 5000, timeout: 30000 },
+      );
+    } else { this.gpsError = 'unavailable'; this.update(); }
+  }
+
+  // Texte court de la notification de guidage (titre + grand chiffre et première ligne).
+  notifText(m = this.model()) {
+    const flat = (l) => (Array.isArray(l) ? l.map((x) => (typeof x === 'string' ? x : x.textContent)).join('') : String(l ?? ''));
+    return { title: flat(m.title), text: [m.big, m.lines[0] && flat(m.lines[0])].filter(Boolean).join(' · ') };
+  }
+
   stop() {
     if (this.stopped) return;
     this.stopped = true;
     if (this.watchId != null) navigator.geolocation.clearWatch(this.watchId);
+    if (this.bgHandles) stopBackground(this.bgHandles);
+    nativeSilence();
     clearInterval(this.timer);
     document.removeEventListener('visibilitychange', this.onVisible);
     this.wakeLock?.release?.().catch(() => {});
     this.wakeLock = null;
-    if (canSpeak()) speechSynthesis.cancel();
+    if (webSpeech()) speechSynthesis.cancel();
     clearPresence();
     const map = this.map;
     if (map) {
@@ -311,6 +345,7 @@ class Guidance {
   alert(key, text, { strong = false } = {}) {
     if (this.alerted.has(key)) return;
     this.alerted.add(key);
+    if (backgroundSupported()) { nativeAlert({ text, strong, speak: this.voice }); return; }
     if (navigator.vibrate) navigator.vibrate(strong ? [400, 150, 400, 150, 400] : [200]);
     if (strong) beep(3);
     if (this.voice) speak(text);
@@ -579,6 +614,10 @@ class Guidance {
       typeof m.title === 'string' ? m.title : m.title.map((x) => (typeof x === 'string' ? x : x.textContent)).join('')]);
     if (key === this.lastKey) return;
     this.lastKey = key;
+    if (this.bgHandles) {
+      const n = this.notifText(m);
+      updateBackground(n.title, n.text);
+    }
     this.panel.querySelector('.guide-count').textContent = `Étape ${Math.min(this.i + 1, this.steps.length)} / ${this.steps.length}`;
     let action = null;
     if (m.action === 'replan') {
