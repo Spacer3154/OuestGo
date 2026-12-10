@@ -1,0 +1,17 @@
+name: tmp twisto probe
+on: { push: { branches: [feat/twisto-alerts] }, workflow_dispatch: {} }
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: fetch disruptions
+        run: |
+          set -e
+          for ep in disruptions "disruptions/boards/lines" "disruptions/board/light"; do
+            echo "===== /networks/63/$ep ====="
+            curl -s -m 30 "https://prod.instant-system.com/networks/63/$ep" \
+              -H "x-api-key: 152c60f3-5c40-4ce0-951c-54a1db3de767" \
+              -H "Accept: application/json" \
+              -H "Accept-Language: fr" | head -c 6000
+            echo; echo "----- (end) -----"
+          done
