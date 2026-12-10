@@ -621,6 +621,23 @@ def rss_candidates(page_url: str, html: bytes, limit_scripts: int = 6) -> list[s
         except Exception as e:
             print(f"  script {src} : {str(e)[:100]}", file=sys.stderr)
             continue
+        # appli Angular : le module RSS est un chunk chargé à la demande ; on le retrouve via runtime.js
+        if "runtime" in src:
+            chunk_map = dict(re.findall(r'(\d+):"([0-9a-f]{12,20})"', js))
+            rss_chunks = []
+        if "main" in src:
+            urls = sorted(set(re.findall(r"https?://[\w.\-]+(?:/[\w.\-/{}$]*)?", js)))[:80]
+            print(f"  main : URLs citées : {urls}", file=sys.stderr)
+            for cid in re.findall(r"a\.e\((\d+)\)\.then\([^)]*\)\)\.then\(\w+=>\w+\.Rss", js):
+                h_ = locals().get("chunk_map", {}).get(cid)
+                if not h_:
+                    continue
+                try:
+                    cj = _get(urljoin(base, f"{cid}.{h_}.js"), BROWSER_UA, "*/*").decode("utf-8", "replace")
+                except Exception as e:
+                    print(f"  chunk RSS {cid} : {str(e)[:100]}", file=sys.stderr)
+                    continue
+                print(f"  chunk RSS {cid}.{h_}.js ({len(cj)} car.) :\n{cj[:15000]}", file=sys.stderr)
         hits = [m.start() for m in re.finditer(r"rss", js, re.I)][:20]
         print(f"  script {src} : {len(js)} car., « rss » x{len(hits)} : "
               f"{[js[max(0, i - 80):i + 80] for i in hits]}", file=sys.stderr)
