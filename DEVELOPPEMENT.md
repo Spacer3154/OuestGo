@@ -25,6 +25,7 @@ Le Service Worker fonctionne sur `localhost`. Pour voir une modification de la c
 | `docs/js/guidance.js` | Guidage GPS pas à pas pendant un trajet : suivi de position, arrêts restants, alerte de descente (vibration, bip, voix), repli sur les horaires sans GPS |
 | `docs/js/background.js` | APK Android : pont vers le service de guidage en arrière-plan (GPS écran éteint, notification « Guidage », alertes vibration/bip/voix natives) |
 | `docs/js/raptor.js` | Calcul d'itinéraire (algorithme RAPTOR) sur les `timetable.json`, multi-réseaux, correspondances à pied |
+| `docs/js/disruptions.js` | Info trafic dans le calcul d'itinéraire : arrêts non desservis (le véhicule passe sans s'arrêter), courses supprimées, fins de service anticipées, alertes affichées par tronçon |
 | `docs/js/geocode.js` | Recherche d'adresses gratuite sans clé (Géoplateforme IGN, puis Photon / OpenStreetMap) |
 | `docs/css/itinerary.css` | Styles de l'écran Itinéraire (chargés par `itinerary.js`) |
 | `docs/js/db.js` | IndexedDB : favoris, réglages, export/import JSON |
@@ -43,7 +44,8 @@ Le pipeline GTFS nocturne écrit dans `docs/data/` (format décrit dans `docs/da
 
 Tout se passe sur l'appareil, sans serveur : `itinerary.js` charge les `timetable.json` des réseaux dont la zone
 contient le départ ou l'arrivée (réseau urbain + cars régionaux + TER/SNCF), puis `raptor.js` cherche les trajets
-(au plus 5 véhicules, correspondances à pied jusqu'à 450 m, y compris entre deux réseaux). Seule la recherche
+(au plus 5 véhicules, correspondances à pied jusqu'à 450 m, y compris entre deux réseaux). L'info trafic
+du moment (`alerts.js`) est appliquée par `disruptions.js` : arrêts non desservis évités, courses supprimées retirées. Seule la recherche
 d'adresses passe par Internet (Géoplateforme IGN, Photon) ; les arrêts et le calcul fonctionnent hors-ligne
 une fois les horaires en cache.
 Dès que `docs/data/networks.json` est publié, l'app l'utilise à la place du jeu d'exemple.

@@ -185,13 +185,17 @@ function earliestTrip(x, pos, t) {
 /**
  * Calcule les meilleurs trajets (front de Pareto heure d'arrivée / nombre de véhicules).
  * q = { day: Date (minuit du jour J), depMin, origins: [{stop, walk, dist}], targets: [{stop, walk, dist}],
- *       maxRounds = 5, horizon = 720 }
+ *       maxRounds = 5, horizon = 720, blocked? }
+ * blocked (perturbations, cf. disruptions.js) : { stops: Map(index pattern -> Set(position)) où le véhicule
+ *   passe sans s'arrêter (arrêt non desservi), trips: Map(index pattern -> (départ en min, profil) -> vrai si la course est supprimée) }
  * Retourne [{ depMin, arrMin, legs: [...], transfers }]
  */
 export function route(graph, q, days = null) {
   const maxRounds = q.maxRounds ?? 5;
   const n = graph.stops.length;
   const { inst, byPattern } = days || dayInstances(graph, q.day, q.depMin, q.horizon ?? 720);
+  const shutStops = q.blocked?.stops;
+  const cancelled = q.blocked?.trips;
   const best = new Float64Array(n).fill(INF);        // meilleure arrivée, tous tours confondus
   const ready = [new Float64Array(n).fill(INF)];      // heure à partir de laquelle on peut monter
   const arr = [new Float64Array(n).fill(INF)];
@@ -237,10 +241,13 @@ export function route(graph, q, days = null) {
     for (const [ii, from] of queue) {
       const x = inst[ii];
       const { p } = x;
+      const shut = shutStops?.get(x.pi);
+      const gone = cancelled?.get(x.pi);
       let trip = -1;
       let boardPos = -1;
       for (let pos = from; pos < p.stops.length; pos++) {
         const s = p.stops[pos];
+        if (shut?.has(pos)) continue; // arrêt non desservi : le véhicule passe sans s'arrêter
         if (trip >= 0) {
           const t = x.start[trip] + p.offsets[x.prof[trip]][pos];
           if (t < Math.min(best[s], bound) && t < arr[k][s]) {
@@ -255,7 +262,8 @@ export function route(graph, q, days = null) {
         if (r < INF && !p.noBoard.has(pos)) {
           const curT = trip >= 0 ? x.start[trip] + p.offsets[x.prof[trip]][pos] : INF;
           if (r <= curT) {
-            const et = earliestTrip(x, pos, r);
+            let et = earliestTrip(x, pos, r);
+            while (gone && et >= 0 && gone(x.start[et], x.prof[et])) et = et + 1 < x.start.length ? et + 1 : -1; // course supprimée
             if (et >= 0 && (trip < 0 || x.start[et] + p.offsets[x.prof[et]][pos] < curT || et !== trip)) {
               if (trip < 0 || x.start[et] + p.offsets[x.prof[et]][pos] <= curT) {
                 trip = et;
@@ -266,8 +274,10 @@ export function route(graph, q, days = null) {
         }
       }
     }
-    // correspondances à pied depuis les arrêts atteints en véhicule à ce tour
-    for (const s of [...newly]) {
+    // correspondances à pied depuis les arrêts atteints en véhicule à ce tour, du plus tôt au plus tard :
+    // un arrêt déjà parcouru ne peut plus être amélioré, donc les étiquettes restent cohérentes
+    // (une marche peut en prolonger une autre si l'arrêt intermédiaire a été rejoint plus tôt à pied)
+    for (const s of [...newly].sort((x, y) => arr[k][x] - arr[k][y])) {
       for (const [j, w, d] of graph.footpaths[s]) {
         const t = arr[k][s] + w;
         if (t < arr[k][j] && t < Math.min(best[j], bound)) {
@@ -295,7 +305,7 @@ function reconstruct(graph, inst, labels, arr, k, target, q) {
   let s = target;
   for (let r = k; r >= 0; r--) {
     let lab = labels[r][s];
-    if (lab?.type === 'walk') {
+    while (lab?.type === 'walk') {
       legs.push({ mode: 'walk', from: lab.from, to: s, dep: arr[r][lab.from], arr: arr[r][lab.from] + lab.walk, minutes: lab.walk, dist: lab.dist });
       s = lab.from;
       lab = labels[r][s];
@@ -306,11 +316,12 @@ function reconstruct(graph, inst, labels, arr, k, target, q) {
       const t0 = x.start[lab.trip];
       const offs = p.offsets[x.prof[lab.trip]];
       const stops = [];
-      for (let pos = lab.boardPos; pos <= lab.alightPos; pos++) stops.push({ stop: p.stops[pos], time: t0 + offs[pos], pos });
+      const shut = q.blocked?.stops?.get(x.pi);
+      for (let pos = lab.boardPos; pos <= lab.alightPos; pos++) stops.push({ stop: p.stops[pos], time: t0 + offs[pos], pos, closed: !!shut?.has(pos) });
       legs.push({
         mode: 'transit', pattern: p, route: p.route, net: p.net, headsign: p.headsign,
         from: p.stops[lab.boardPos], to: p.stops[lab.alightPos],
-        dep: t0 + offs[lab.boardPos], arr: t0 + offs[lab.alightPos], stops,
+        dep: t0 + offs[lab.boardPos], arr: t0 + offs[lab.alightPos], stops, t0, offs,
       });
       s = p.stops[lab.boardPos];
       continue;
@@ -337,6 +348,13 @@ function reconstruct(graph, inst, labels, arr, k, target, q) {
   const last = out[out.length - 1];
   const endT = last ? last.arr : arr[k][target];
   if (tg && tg.walk > 0 && tg.dist > 0) out.push({ mode: 'walk', from: target, to: null, dep: endT, arr: endT + tg.walk, minutes: tg.walk, dist: tg.dist });
+  // marches consécutives (correspondance en deux temps) : une seule étape à pied
+  for (let i = out.length - 1; i > 0; i--) {
+    const a = out[i - 1];
+    const b = out[i];
+    if (a.mode !== 'walk' || b.mode !== 'walk') continue;
+    out.splice(i - 1, 2, { mode: 'walk', from: a.from, to: b.to, dep: a.dep, arr: b.arr, minutes: b.arr - a.dep, dist: a.dist + b.dist });
+  }
   const transit = out.filter((l) => l.mode === 'transit');
   return {
     depMin: out[0]?.dep ?? q.depMin,
