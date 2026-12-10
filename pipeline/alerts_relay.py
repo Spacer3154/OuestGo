@@ -588,6 +588,14 @@ def parse_rss(xml_bytes: bytes, route_map: dict[str, str]) -> list[dict]:
     return out
 
 
+def fetch_rss(url: str) -> bytes:
+    req = urllib.request.Request(url, headers={
+        "User-Agent": USER_AGENT,
+        "Accept": "application/rss+xml, application/atom+xml, application/xml;q=0.9, text/xml;q=0.9, */*;q=0.1"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return r.read(20_000_000)
+
+
 def rss_sources(cfg: dict) -> dict[str, tuple[str, str]]:
     return {nid: (b["url"], b.get("routes_url", ""))
             for nid, b in cfg.get("rss", {}).items() if b.get("url")}
@@ -659,7 +667,11 @@ def main(argv=None) -> int:
             if kind == "rss":
                 url, routes_url = spec
                 rmap = fetch_route_map(routes_url or f"{data_url}{nid}/routes.json")
-                alerts = parse_rss(fetch(url), rmap)
+                raw = fetch_rss(url)
+                alerts = parse_rss(raw, rmap)
+                if not alerts and b"<item" not in raw and b"<entry" not in raw:
+                    # pas un flux RSS (ex. coquille HTML d'une appli web) : on le signale dans les logs
+                    print(f"{nid}: RSS sans <item> ({len(raw)} octets) : {raw[:300]!r}", file=sys.stderr)
                 alerts = [a for a in alerts if not a["end"] or a["end"] >= now]
                 return nid, kind, url, (alerts, []), None
             if kind == "scrape":
