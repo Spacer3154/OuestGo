@@ -69,7 +69,7 @@ h1, h2 { margin: 0; }
   text-transform: uppercase; font-size: .9rem; color: #fff; border-bottom: 4px solid transparent; position: relative;
 }
 .tab.active { color: var(--teal); border-bottom-color: var(--teal); }
-.tab-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--amber); margin-left: 5px; vertical-align: top; }
+.tab-dot { position: absolute; top: 8px; right: 6px; width: 8px; height: 8px; border-radius: 50%; background: var(--amber); }
 
 /* ---------- Bannières ---------- */
 .banners { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 30; display: flex; flex-direction: column; gap: 6px; align-items: center; }
@@ -258,3 +258,14 @@ h1, h2 { margin: 0; }
 /* ---------- Itinéraire (module itinerary.js) ---------- */
 .itin-host { --accent: var(--teal); }
 .itin-host .itin-title { display: none; }
+
+/* ---------- Info trafic ---------- */
+.alerts { padding: 16px; display: grid; gap: 12px; }
+.alert { border-left: 5px solid var(--amber); background: var(--bg-2); border-radius: 12px; padding: 12px 14px; }
+.alert.future { border-left-color: var(--muted); }
+.alert h3 { margin: 0 0 4px; font-size: 1.02rem; }
+.alert-text { white-space: pre-line; margin: 6px 0; }
+.alert-empty { display: flex; gap: 14px; align-items: center; padding: 16px; border-radius: 14px; background: var(--bg-2); }
+.alert-empty.ok .ico { color: var(--teal-dark); }
+.alert-empty p { margin: 2px 0 0; }
+.tab { font-size: .82rem; letter-spacing: .4px; }
