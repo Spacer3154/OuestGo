@@ -65,11 +65,20 @@ GitHub Pages les sert compressés (gzip), le poids réel transféré est environ
   lisible même quand le flux d'origine ne l'est pas) :
   ```json
   {"generated_at": 1765350000, "source": "https://…", "alerts": [
-    {"id": "…", "routes": ["02"], "stops": [], "title": "Ligne 2 - Déviation", "text": "…",
-     "url": "", "start": 1765000000, "end": null, "cause": "CONSTRUCTION", "effect": "DETOUR"}]}
+    {"id": "…", "routes": ["02"], "stops": [], "entities": [{"route": "02", "stop": null}], "title": "Ligne 2 - Déviation", "text": "…",
+     "url": "", "start": 1765000000, "end": null, "cause": "CONSTRUCTION", "effect": "DETOUR"}],
+   "temporary_stops": [
+    {"id": "TMP1", "name": "Arrêt provisoire Liberté", "lat": 48.39, "lon": -4.48, "routes": [],
+     "replaces": ["LIBE1"], "start": 1765321200, "end": 1765580399, "alert_id": "…"}]}
   ```
   `start` / `end` en secondes Unix (`null` = sans borne), alertes terminées déjà retirées.
   `routes` / `stops` = identifiants GTFS (`routes.json[].id`, `stops.json[].stop_ids`).
+  `entities` : couples `informed_entity` tels que cités par le flux (`route` et/ou `stop`, l'autre à `null`),
+  pour savoir quel arrêt est touché sur quelle ligne. `routes` / `stops` restent les unions à plat.
+  `temporary_stops` (absent si aucun) : arrêts provisoires tirés des entités GTFS-RT expérimentales
+  `Stop` + `TripModifications` (flux d'alertes et autres flux temps réel du réseau). `replaces` = arrêts
+  GTFS non desservis, `start` / `end` = premier et dernier jour concerné (heure de Paris), `alert_id` =
+  alerte liée ou `null`. `routes` est vide quand le flux ne cite que des courses : le déduire au besoin.
   `cause` / `effect` : valeurs GTFS-RT (`DETOUR`, `NO_SERVICE`, `STRIKE`, `WEATHER`…) ou `null`.
 
 - `center`, `bbox` : ordre **[lon, lat]** (convention MapLibre / GeoJSON).
