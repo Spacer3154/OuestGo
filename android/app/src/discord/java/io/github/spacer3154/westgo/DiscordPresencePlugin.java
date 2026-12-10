@@ -95,7 +95,7 @@ public class DiscordPresencePlugin extends Plugin {
             }
             worker.post(() -> {
                 try {
-                    nativeSet(null, utf8(details), utf8(state), utf8(IMAGE), utf8("WestGo, transports du Grand Ouest"), start, end);
+                    nativeSet(utf8("WestGo"), utf8(details), utf8(state), utf8(IMAGE), utf8("WestGo, transports du Grand Ouest"), start, end);
                 } catch (Throwable t) {
                     Log.w(TAG, "Statut Discord", t);
                 }
