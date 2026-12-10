@@ -23,13 +23,14 @@ export const backgroundSupported = () => !!getPlugin();
  * onStop() est appelé quand l'utilisateur touche « Arrêter » dans la notification.
  * Renvoie { ok: true } ou { ok: false, reason: 'denied' | 'unavailable' | 'unsupported' }.
  */
-export async function startBackground({ title, text, onFix, onStop }) {
+export async function startBackground({ title, text, onFix, onStop, onPip }) {
   const p = getPlugin();
   if (!p) return { ok: false, reason: 'unsupported' };
   const handles = [];
   try {
     handles.push(await p.addListener('location', (f) => onFix?.(f)));
     handles.push(await p.addListener('stopRequested', () => onStop?.()));
+    handles.push(await p.addListener('pip', (e) => onPip?.(!!e?.active)));
     const r = await p.start({ title, text });
     if (!r?.started) throw Object.assign(new Error('non démarré'), { reason: r?.reason || 'unavailable' });
     return { ok: true, handles };
@@ -40,9 +41,17 @@ export async function startBackground({ title, text, onFix, onStop }) {
   }
 }
 
-/** Texte de la notification de guidage. */
-export function updateBackground(title, text) {
-  getPlugin()?.update({ title, text }).catch(() => {});
+/**
+ * Notification de guidage façon navigation. look (facultatif) : { icon (émoji), badge, badgeColor, badgeText,
+ * chip (texte court de la barre d'état), progress (0..1 sur le trajet), segments [{ len (0..1), color }] }.
+ */
+export function updateBackground(title, text, look = {}) {
+  getPlugin()?.update({ title, text, ...look }).catch(() => {});
+}
+
+/** Fenêtre flottante (Picture-in-Picture) en quittant l'app pendant le guidage. */
+export function setPip(enabled) {
+  getPlugin()?.setPip({ enabled }).catch(() => {});
 }
 
 /** Alerte native (vibration, bip si strong, voix si speak). */

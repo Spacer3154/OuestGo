@@ -10,6 +10,13 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.RectF;
+import android.graphics.Typeface;
+import android.graphics.drawable.Icon;
 import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
@@ -19,9 +26,10 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.util.Log;
 import androidx.annotation.NonNull;
-import androidx.core.app.NotificationCompat;
 import androidx.core.app.ServiceCompat;
 import androidx.core.content.ContextCompat;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Service de premier plan du guidage : garde le GPS actif quand l'app est en arrière-plan ou l'écran
@@ -53,6 +61,19 @@ public class GuidanceService extends Service {
     private LocationManager lm;
     private String title = "Guidage WestGo";
     private String text = "";
+
+    /** Contenu riche de la notification, façon navigation (voir BackgroundGuidancePlugin.update). */
+    static final class Look {
+        String icon = "🧭";          // émoji de l'étape (marche, arrivée…) quand il n'y a pas de ligne
+        String badge;                 // numéro de ligne (prioritaire sur l'émoji)
+        int badgeColor = 0xFF5B6B80;
+        int badgeText = Color.WHITE;
+        String chip;                  // texte court (puce de la barre d'état, Android 16)
+        int progress = -1;            // 0..1000 sur tout le trajet, -1 sans barre
+        int[] segLen = new int[0];    // segments de la barre (une étape chacun)
+        int[] segColor = new int[0];
+    }
+    private Look look = new Look();
     private long lastGpsAt = 0;
 
     private final LocationListener listener = new LocationListener() {
@@ -123,9 +144,10 @@ public class GuidanceService extends Service {
     }
 
     /** Nouveau texte de la notification (fil principal). */
-    void setText(String t, String x) {
+    void setText(String t, String x, Look l) {
         if (t != null) title = t;
         if (x != null) text = x;
+        if (l != null) look = l;
         if (!running) return;
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         if (nm != null) nm.notify(NOTIF_ID, buildNotification());
@@ -163,21 +185,75 @@ public class GuidanceService extends Service {
         PendingIntent openPi = PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         Intent stop = new Intent(this, GuidanceService.class).setAction(ACTION_STOP);
         PendingIntent stopPi = PendingIntent.getService(this, 1, stop, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        return new NotificationCompat.Builder(this, CHANNEL)
+        Look l = look;
+        Notification.Builder b = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O ? new Notification.Builder(this, CHANNEL) : new Notification.Builder(this))
             .setSmallIcon(R.drawable.ic_stat_guidance)
+            .setLargeIcon(Icon.createWithBitmap(largeIcon(l)))
             .setContentTitle(title)
             .setContentText(text)
-            .setStyle(new NotificationCompat.BigTextStyle().bigText(text))
             .setContentIntent(openPi)
-            .addAction(0, "Arrêter", stopPi)
+            .addAction(new Notification.Action.Builder(Icon.createWithResource(this, R.drawable.ic_stat_guidance), "Quitter le guidage", stopPi).build())
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .setSilent(true)
             .setShowWhen(false)
-            .setCategory(NotificationCompat.CATEGORY_NAVIGATION)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            .build();
+            .setCategory(Notification.CATEGORY_NAVIGATION)
+            .setVisibility(Notification.VISIBILITY_PUBLIC);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) b.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
+        if (Build.VERSION.SDK_INT >= 36 && l.progress >= 0 && l.segLen.length > 0) {
+            // Android 16 : barre segmentée façon Maps (une couleur par étape, curseur sur la position).
+            List<Notification.ProgressStyle.Segment> segs = new ArrayList<>();
+            for (int i = 0; i < l.segLen.length; i++) {
+                segs.add(new Notification.ProgressStyle.Segment(Math.max(1, l.segLen[i])).setColor(l.segColor[i]));
+            }
+            Notification.ProgressStyle ps = new Notification.ProgressStyle()
+                .setStyledByProgress(true)
+                .setProgressSegments(segs)
+                .setProgress(l.progress)
+                .setProgressTrackerIcon(Icon.createWithResource(this, R.drawable.ic_guidance_tracker));
+            b.setStyle(ps);
+        } else {
+            b.setStyle(new Notification.BigTextStyle().bigText(text));
+            if (l.progress >= 0) b.setProgress(1000, l.progress, false);
+        }
+        promote(b, l.chip);
+        return b.build();
+    }
+
+    /** Android 16 (QPR1+) : notification « en direct » épinglée en haut, avec une puce dans la barre d'état. */
+    private static void promote(Notification.Builder b, String chip) {
+        if (Build.VERSION.SDK_INT < 36) return;
+        try {
+            b.setRequestPromotedOngoing(true);
+            if (chip != null && !chip.isEmpty()) b.setShortCriticalText(chip);
+        } catch (Throwable ignored) {
+            // version d'Android 16 sans les notifications « en direct »
+        }
+    }
+
+    /** Grande icône : pastille de la ligne (couleur du réseau) ou émoji de l'étape. */
+    private Bitmap largeIcon(Look l) {
+        int size = Math.round(64 * getResources().getDisplayMetrics().density);
+        Bitmap bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(bmp);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        if (l.badge != null && !l.badge.isEmpty()) {
+            p.setColor(l.badgeColor);
+            float r = size * 0.22f;
+            c.drawRoundRect(new RectF(0, size * 0.1f, size, size * 0.9f), r, r, p);
+            p.setColor(l.badgeText);
+            p.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+            p.setTextAlign(Paint.Align.CENTER);
+            float ts = size * (l.badge.length() <= 2 ? 0.5f : l.badge.length() <= 3 ? 0.4f : 0.3f);
+            p.setTextSize(ts);
+            Paint.FontMetrics fm = p.getFontMetrics();
+            c.drawText(l.badge, size / 2f, size / 2f - (fm.ascent + fm.descent) / 2f, p);
+        } else {
+            p.setTextAlign(Paint.Align.CENTER);
+            p.setTextSize(size * 0.72f);
+            Paint.FontMetrics fm = p.getFontMetrics();
+            c.drawText(l.icon == null || l.icon.isEmpty() ? "🧭" : l.icon, size / 2f, size / 2f - (fm.ascent + fm.descent) / 2f, p);
+        }
+        return bmp;
     }
 
     private void shutdown() {

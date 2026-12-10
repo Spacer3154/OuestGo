@@ -246,3 +246,17 @@
 .guide { max-height: 64vh; }
 .guide-card:has(+ .guide-siv:not([hidden])) .guide-big { font-size: 1.6rem; }
 .itin-now { width: 36px; height: 36px; padding: 0; display: grid; place-items: center; font-size: 1.1rem; }
+
+/* Fenêtre flottante du guidage (Android, Picture-in-Picture) : la carte et un bandeau façon navigation */
+.guide-pip { display: none; }
+html.pip #appbar, html.pip .banners, html.pip .itin-host.guiding > .guide,
+html.pip .maplibregl-ctrl-top-right, html.pip .maplibregl-ctrl-bottom-right, html.pip .maplibregl-ctrl-bottom-left { display: none !important; }
+html.pip .view.with-map { padding: 0; }
+html.pip .itin-host.guiding > .itin-map { min-height: 0; border-radius: 0; }
+html.pip .guide-pip { display: flex; align-items: center; gap: 8px; flex: none; padding: 6px 8px; background: #0f5c55; color: #fff; }
+html.pip .guide-pip-arrived { background: #166534; }
+.guide-pip-badge { flex: none; min-width: 28px; padding: 3px 6px; border-radius: 7px; font-weight: 800; font-size: 14px; text-align: center; }
+.guide-pip-icon { flex: none; font-size: 22px; line-height: 1; }
+.guide-pip-txt { display: grid; min-width: 0; }
+.guide-pip-txt strong { font-size: 15px; line-height: 1.2; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.guide-pip-txt span { font-size: 12px; opacity: .8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
