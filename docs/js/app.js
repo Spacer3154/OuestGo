@@ -14,6 +14,7 @@ import { lineData, nextPassages, estimateVehicles, vehicleCoord, hhmm } from './
 import { checkForUpdate } from './update.js';
 import { loadAlerts, alertsForRoute, hasAlertsSource, closedStops, isStopClosed } from './alerts.js';
 import { liveVehicles, hasLiveVehicles, placeLive } from './realtime.js';
+import { presenceSupported, isPresenceEnabled, setPresenceEnabled } from './presence.js';
 import { h, icon, badge, badges, waitLabel, isMajorType, isTramType } from './ui.js';
 
 const VERSION = '0.2.8';
@@ -1500,6 +1501,16 @@ function renderAbout() {
     h('p', 'Carte : © OpenStreetMap contributors, OpenFreeMap, MapLibre.'),
     h('p.small.muted', 'Les horaires affichés sont théoriques. Les positions des véhicules sont estimées à partir de ces horaires.'),
   ));
+  if (presenceSupported()) {
+    const box = h('input', { type: 'checkbox' });
+    isPresenceEnabled().then((on) => { box.checked = on; });
+    box.addEventListener('change', () => setPresenceEnabled(box.checked));
+    $('view').append(h('div.prose',
+      h('h2', 'Statut Discord'),
+      h('label', box, ' Afficher mon trajet dans mon statut Discord pendant le guidage'),
+      h('p.small.muted', 'Passe par l\'application Discord installée sur ce téléphone. Aucun identifiant n\'est demandé.'),
+    ));
+  }
 }
 
 // ---------- Hors-ligne, retour Android ----------

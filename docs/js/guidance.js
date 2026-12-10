@@ -15,6 +15,7 @@
 
 import { distanceM, walkMinutes, fmtTime } from './raptor.js';
 import { getSetting, setSetting } from './db.js';
+import { setPresence, clearPresence } from './presence.js';
 
 const GPS_FRESH_MS = 45000;
 const ARRIVE_M = 35;
@@ -187,6 +188,7 @@ class Guidance {
     this.setupMap();
     this.announce(true);
     this.update();
+    this.updatePresence();
   }
 
   stop() {
@@ -198,6 +200,7 @@ class Guidance {
     this.wakeLock?.release?.().catch(() => {});
     this.wakeLock = null;
     if (canSpeak()) speechSynthesis.cancel();
+    clearPresence();
     const map = this.map;
     if (map) {
       map.off('dragstart', this.onDrag);
@@ -292,6 +295,7 @@ class Guidance {
     this.progress = 0;
     this.offLine = false;
     this.announce(auto);
+    this.updatePresence();
     this.drawTarget();
     this.buildSiv();
     this.update();
@@ -314,6 +318,31 @@ class Guidance {
     else if (s.kind === 'wait') this.alert(key, `Prenez ${this.lineName(s.leg)} direction ${s.leg.headsign}, à ${fmtTime(s.leg.dep)}.`);
     else if (s.kind === 'ride') this.alert(key, `Vous êtes à bord. Descente à ${s.target.name}, dans ${s.pts.length - 1} arrêt${s.pts.length > 2 ? 's' : ''}.`);
     else this.alert(key, 'Vous êtes arrivé.', { strong: true });
+  }
+
+  // Statut Discord (APK Android seulement, sans effet ailleurs).
+  updatePresence() {
+    const s = this.step;
+    const at = (min) => this.day.getTime() + min * 60000;
+    const line = (l) => {
+      const mode = this.ui.MODE[l.route.type] || 'Bus';
+      const name = l.route.short_name && !/^\d{3,}$/.test(l.route.short_name) ? ` ${l.route.short_name}` : '';
+      const net = this.graph.stops[l.from]?.net?.name;
+      return `${mode}${name}${net ? ` ${net}` : ''}`;
+    };
+    if (s.kind === 'walk') {
+      setPresence({
+        details: `À pied vers ${s.target.name}`,
+        state: s.next ? `Puis ${line(s.next)} vers ${s.next.headsign}` : `Trajet vers ${this.to.label}`,
+        end: at(s.leg.arr),
+      });
+    } else if (s.kind === 'wait') {
+      setPresence({ details: `Attend le ${line(s.leg)}`, state: `Direction ${s.leg.headsign}, à ${s.target.name}`, end: at(s.leg.dep) });
+    } else if (s.kind === 'ride') {
+      setPresence({ details: `En trajet : ${line(s.leg)}`, state: `Vers ${s.leg.headsign}, descente à ${s.target.name}`, end: at(s.leg.arr) });
+    } else {
+      setPresence({ details: `Arrivé à ${this.to.label}`, state: 'Trajet terminé avec WestGo' });
+    }
   }
 
   lineName(l) {
