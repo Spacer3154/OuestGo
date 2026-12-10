@@ -17,6 +17,8 @@ Usage : python pipeline/alerts_relay.py SORTIE [--config pipeline/sources.toml]
 from __future__ import annotations
 
 import argparse
+import hashlib
+import html as htmllib
 import json
 import re
 import sys
@@ -28,6 +30,7 @@ import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from realtime import _str, _sub, fields  # noqa: E402
@@ -353,6 +356,123 @@ def siri_sources(cfg: dict) -> dict[str, tuple[str, str]]:
             for nid, b in cfg.get("siri", {}).items() if b.get("url")}
 
 
+# --- Scraping SSR (HTML public) : info trafic du portail propre d'un réseau --------------------
+# Certains réseaux ne publient leur info trafic ni en GTFS-RT ni en SIRI open data, mais la rendent
+# côté serveur sur leur propre portail public (ex. Twisto : https://start.twisto.fr/fr/infos-trafic,
+# rendu Instant System, perturbations présentes dans le HTML — pas de navigateur, pas d'API privée).
+# On lit cette page publique et on traduit chaque perturbation dans le même format que le GTFS-RT.
+# Les lignes sont rattachées aux route_id du réseau via son routes.json publié (routes_url).
+
+PARIS_TZ = ZoneInfo("Europe/Paris")
+# Icônes de cause Instant System (classe is-Icon-com-<x>) -> causes GTFS-RT.
+SCRAPE_CAUSE = {
+    "construction": "CONSTRUCTION", "technical_problem": "TECHNICAL_PROBLEM", "accident": "ACCIDENT",
+    "strike": "STRIKE", "demonstration": "DEMONSTRATION", "weather": "WEATHER",
+    "maintenance": "MAINTENANCE", "holiday": "HOLIDAY", "medical_emergency": "MEDICAL_EMERGENCY",
+    "police_activity": "POLICE_ACTIVITY",
+}
+_EFFECT_NAMES = set(EFFECTS.values())
+
+
+def _scrape_text(s: str) -> str:
+    s = re.sub(r"(?i)<br\s*/?>", "\n", s)
+    s = re.sub(r"<[^>]+>", "", s)
+    return re.sub(r"[ \t]+\n", "\n", htmllib.unescape(s)).strip()
+
+
+def _scrape_unix(d: str, t: str | None) -> int | None:
+    try:
+        base = datetime.strptime(d, "%d/%m/%Y")
+    except ValueError:
+        return None
+    hh, mm = (int(x) for x in t.split(":")) if t else (0, 0)
+    return int(base.replace(hour=hh, minute=mm, tzinfo=PARIS_TZ).timestamp())
+
+
+def build_route_map(routes: list[dict]) -> dict[str, str]:
+    """{code affiché -> route_id}, par short_name ET par segment `:Line:<code>:` de l'id
+    (ex. badge « NVCV » dont le short_name GTFS est « NAV »)."""
+    out: dict[str, str] = {}
+    for r in routes:
+        rid = r.get("id")
+        if not rid:
+            continue
+        sn = (r.get("short_name") or "").strip()
+        if sn:
+            out.setdefault(sn, rid)
+            out.setdefault(sn.casefold(), rid)
+        seg = rid.split(":")
+        if "Line" in seg and seg.index("Line") + 1 < len(seg):
+            code = seg[seg.index("Line") + 1].strip()
+            out.setdefault(code, rid)
+            out.setdefault(code.casefold(), rid)
+    return out
+
+
+def parse_scrape(html: str, route_map: dict[str, str]) -> list[dict]:
+    """Portail SSR Instant System -> mêmes alertes que le GTFS-RT. Chaque perturbation apparaît
+    dans le modal de chaque ligne concernée ; on dédoublonne par contenu et on réunit les lignes."""
+    by_id: dict[str, dict] = {}
+    for p in html.split("is-Disruption-Item-Header-State")[1:]:
+        mt = re.search(r'is-Disruption-Item-Header-Title">(.*?)</p>', p, re.S)
+        if not mt:
+            continue
+        # borne l'item à sa date de mise à jour : au-delà commence l'en-tête du modal suivant
+        cut = p.find("is-Disruption-Item-Content-UpdateDate")
+        if cut != -1:
+            p = p[:cut]
+        title = _scrape_text(mt.group(1))
+        mi = re.search(r"is-Disruption-Pastille[^\"]*?is-Icon-com-(\w+)"
+                       r"(?:[^\"]*?is-Disruption-Effect-(\w+))?", p)
+        cause = SCRAPE_CAUSE.get(mi.group(1)) if mi else None
+        effect = None
+        if mi and mi.group(2):
+            e = mi.group(2).upper()
+            effect = e if e in _EFFECT_NAMES else None
+        start = end = None
+        mp = re.search(r'Période[^<]*</p>\s*<p class="is-Disruptions-Details-Item">(.*?)</p>', p, re.S)
+        if mp:
+            md = re.search(r"du\s*(\d{2}/\d{2}/\d{4})\s*(?:à\s*(\d{2}:\d{2}))?\s*"
+                           r"au\s*(\d{2}/\d{2}/\d{4})\s*(?:à\s*(\d{2}:\d{2}))?", _scrape_text(mp.group(1)))
+            if md:
+                start = _scrape_unix(md.group(1), md.group(2))
+                end = _scrape_unix(md.group(3), md.group(4))
+        md2 = re.search(r'<p class="is-Disruptions-Details-Problems-Item">(.*?)</p>', p, re.S)
+        text = _scrape_text(md2.group(1)) if md2 else ""
+        codes = [c.strip() for c in re.findall(
+            r'is-Badge-Text"[^>]*>\s*<span class="is-hidden-text is-dib">\s*Ligne\s*</span>\s*([^<\n]+)', p)]
+        routes: list[str] = []
+        for c in codes:
+            rid = route_map.get(c) or route_map.get(c.casefold())
+            if rid and rid not in routes:
+                routes.append(rid)
+        # des lignes citées mais aucune du réseau -> perturbation d'un autre réseau : ignorée
+        if codes and not routes:
+            continue
+        aid = "scrape-" + hashlib.sha1(f"{title}|{start}|{end}|{text}".encode()).hexdigest()[:12]
+        if aid in by_id:
+            for r in routes:
+                if r not in by_id[aid]["routes"]:
+                    by_id[aid]["routes"].append(r)
+            continue
+        by_id[aid] = {"id": aid, "routes": routes, "stops": [], "entities": [],
+                      "title": title, "text": text, "url": "",
+                      "start": start, "end": end, "cause": cause, "effect": effect}
+    out = list(by_id.values())
+    for a in out:
+        a["entities"] = [{"route": r, "stop": None} for r in a["routes"]]
+    return out
+
+
+def fetch_route_map(routes_url: str) -> dict[str, str]:
+    return build_route_map(json.loads(fetch(routes_url)))
+
+
+def scrape_sources(cfg: dict) -> dict[str, tuple[str, str]]:
+    return {nid: (b["url"], b.get("routes_url", ""))
+            for nid, b in cfg.get("scrape", {}).items() if b.get("url") and b.get("routes_url")}
+
+
 def other_feeds(cfg: dict) -> dict[str, list[str]]:
     """Flux non-alertes d'un réseau (véhicules, prochains passages, modifications de courses) :
     on y cherche les arrêts provisoires."""
@@ -385,8 +505,13 @@ def main(argv=None) -> int:
 
     extra = other_feeds(cfg)
     siris = siri_sources(cfg)
+    scrapes = scrape_sources(cfg)
+    # Un réseau peut avoir plusieurs sources (ex. twisto : SIRI officiel + scraping SSR) : on les
+    # fusionne dans un seul fichier. La priorité ne sert qu'à choisir l'URL « source » affichée.
     jobs = [("rt", nid, url) for nid, url in feeds.items()]
     jobs += [("siri", nid, spec) for nid, spec in siris.items() if nid not in feeds]
+    jobs += [("scrape", nid, spec) for nid, spec in scrapes.items()]
+    PRIO = {"scrape": 3, "rt": 2, "siri": 1}
 
     def work(job):
         kind, nid, spec = job
@@ -395,7 +520,13 @@ def main(argv=None) -> int:
                 url, ref = spec
                 alerts = parse_siri_sx(fetch_siri_sx(url, ref))
                 alerts = [a for a in alerts if not a["end"] or a["end"] >= now]
-                return nid, url, (alerts, []), None
+                return nid, kind, url, (alerts, []), None
+            if kind == "scrape":
+                url, routes_url = spec
+                rmap = fetch_route_map(routes_url)
+                alerts = parse_scrape(fetch(url).decode("utf-8", "replace"), rmap)
+                alerts = [a for a in alerts if not a["end"] or a["end"] >= now]
+                return nid, kind, url, (alerts, []), None
             url = spec
             raw = fetch(url)
             alerts = parse_alerts(raw)
@@ -412,25 +543,46 @@ def main(argv=None) -> int:
                 if t["id"] not in seen and (not t["end"] or t["end"] >= now):
                     seen.add(t["id"])
                     temp_out.append(t)
-            return nid, url, (alerts, temp_out), None
+            return nid, kind, url, (alerts, temp_out), None
         except Exception as e:
-            return nid, url if kind == "rt" else spec[0], None, str(e)[:200]
+            return nid, kind, spec if kind == "rt" else spec[0], None, str(e)[:200]
+
+    agg: dict[str, dict] = {}
+    with ThreadPoolExecutor(8) as pool:
+        for nid, kind, url, res, err in pool.map(work, sorted(jobs, key=lambda j: j[1])):
+            a = agg.setdefault(nid, {"ok": False, "alerts": [], "ids": set(),
+                                     "temp": [], "tids": set(), "src": url, "score": (-1, -1), "errs": []})
+            if err:
+                a["errs"].append(f"{kind}: {err}")
+                continue
+            alerts, temp = res
+            a["ok"] = True
+            score = (PRIO.get(kind, 0), len(alerts))
+            if score > a["score"]:
+                a["score"], a["src"] = score, url
+            for al in alerts:
+                if al["id"] not in a["ids"]:
+                    a["ids"].add(al["id"])
+                    a["alerts"].append(al)
+            for t in temp:
+                if t["id"] not in a["tids"]:
+                    a["tids"].add(t["id"])
+                    a["temp"].append(t)
 
     index = {}
-    with ThreadPoolExecutor(8) as pool:
-        for nid, url, res, err in pool.map(work, sorted(jobs, key=lambda j: j[1])):
-            path = outdir / f"{nid}.json"
-            if err:
-                print(f"{nid}: ÉCHEC {err}", file=sys.stderr)
-                index[nid] = {"ok": False, "error": err}
-                continue  # le fichier précédent (s'il existe) reste en place
-            alerts, temp = res
-            doc = {"generated_at": now, "source": url, "alerts": alerts}
-            if temp:
-                doc["temporary_stops"] = temp
-            path.write_text(json.dumps(doc, ensure_ascii=False, separators=(",", ":")), "utf-8")
-            index[nid] = {"ok": True, "count": len(alerts), "temporary_stops": len(temp)}
-            print(f"{nid}: {len(alerts)} alerte(s), {len(temp)} arrêt(s) provisoire(s)", file=sys.stderr)
+    for nid, a in agg.items():
+        if not a["ok"]:
+            err = "; ".join(a["errs"]) or "aucune source"
+            print(f"{nid}: ÉCHEC {err}", file=sys.stderr)
+            index[nid] = {"ok": False, "error": err[:200]}
+            continue  # le fichier précédent (s'il existe) reste en place
+        doc = {"generated_at": now, "source": a["src"], "alerts": a["alerts"]}
+        if a["temp"]:
+            doc["temporary_stops"] = a["temp"]
+        (outdir / f"{nid}.json").write_text(
+            json.dumps(doc, ensure_ascii=False, separators=(",", ":")), "utf-8")
+        index[nid] = {"ok": True, "count": len(a["alerts"]), "temporary_stops": len(a["temp"])}
+        print(f"{nid}: {len(a['alerts'])} alerte(s), {len(a['temp'])} arrêt(s) provisoire(s)", file=sys.stderr)
     (outdir / "index.json").write_text(json.dumps({"generated_at": now, "networks": index},
                                                    ensure_ascii=False, separators=(",", ":")), "utf-8")
     return 0 if any(v["ok"] for v in index.values()) else 1

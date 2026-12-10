@@ -550,6 +550,15 @@ url = "https://proxy.transport.data.gouv.fr/resource/aleop-pdl-gtfs-rt-alerts"
 url = "https://api.okina.fr/gateway/cae/realtime/anshar/ws/services"
 requestor_ref = "opendata"
 
+# Scraping SSR du portail public du réseau (rendu côté serveur, pas d'API privée ni de navigateur).
+# Pour les réseaux dont l'info trafic n'est ni en GTFS-RT ni en SIRI open data mais figure dans le
+# HTML de leur propre page publique. `routes_url` = routes.json publié du réseau, pour rattacher les
+# lignes affichées aux route_id. Twisto (Caen) : le SIRI Okina ci-dessus est vide côté perturbations,
+# donc on complète par sa page publique infos-trafic ; les deux sources sont fusionnées.
+[scrape.twisto]
+url = "https://start.twisto.fr/fr/infos-trafic"
+routes_url = "https://spacer3154.github.io/WestGo/data/twisto/routes.json"
+
 # ---------------------------------------------------------------- vélos en libre-service (GBFS)
 
 [[bikes]]
