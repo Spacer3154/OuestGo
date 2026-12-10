@@ -24,7 +24,8 @@ export function loadAlerts(net) {
       try {
         const res = await fetch(`${relay}${relay.includes('?') ? '&' : '?'}t=${Math.floor(Date.now() / TTL)}`, { cache: 'no-store' });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return normalizeList((await res.json())?.alerts || []);
+        const data = await res.json();
+        return withTemporary(normalizeList(data?.alerts || []), data?.temporary_stops);
       } catch (e) {
         if (!net.files?.alerts && !directAlerts(net)) throw e;
       }
@@ -32,7 +33,7 @@ export function loadAlerts(net) {
     if (net.files?.alerts) {
       try {
         const data = await loadFile(`${net.files.alerts}?t=${Math.floor(Date.now() / TTL)}`);
-        return normalizeList(data?.alerts || []);
+        return withTemporary(normalizeList(data?.alerts || []), data?.temporary_stops);
       } catch {
         if (!directAlerts(net)) throw new Error('indisponible');
       }
@@ -44,6 +45,52 @@ export function loadAlerts(net) {
   promise.catch(() => cache.delete(net.id));
   cache.set(net.id, { at: Date.now(), promise });
   return promise;
+}
+
+// Arrêts provisoires éventuellement relayés par le pipeline (portés par la liste d'alertes).
+function withTemporary(list, temporary) {
+  const now = Date.now() / 1000;
+  list.temporaryStops = (temporary || []).filter((t) => t.lat != null && t.lon != null && (!t.end || t.end > now) && (!t.start || t.start <= now + 86400));
+  return list;
+}
+
+// ---------- Arrêts non desservis ----------
+const CLOSED_TEXT = /non[ -]desservi|n(?:e |')(?:sera|seront|est|sont) (?:plus |pas )?desservi|arr[êe]ts? (?:supprim|ferm|report|d[ée]plac)|fermeture de l'arr[êe]t/i;
+const closes = (a) => a.current && (a.effect === 'NO_SERVICE' || a.effect === 'STOP_MOVED'
+  || ((a.effect === 'DETOUR' || a.effect === 'MODIFIED_SERVICE' || a.effect === 'REDUCED_SERVICE' || !a.effect) && CLOSED_TEXT.test(`${a.title} ${a.text}`)));
+
+// stop_id -> Set(route_id) des lignes qui ne le desservent plus, ou '*' pour toutes.
+export function closedStops(alerts) {
+  const out = new Map();
+  const add = (stop, route) => {
+    if (route == null) { out.set(stop, '*'); return; }
+    const cur = out.get(stop);
+    if (cur === '*') return;
+    if (cur) cur.add(route); else out.set(stop, new Set([route]));
+  };
+  for (const a of alerts || []) {
+    if (!closes(a)) continue;
+    const pairs = a.entities?.length ? a.entities.filter((e) => e.stop) : a.stops.map((stop) => ({ stop, route: null }));
+    // lignes citées seules dans l'alerte : un arrêt cité seul est fermé pour ces lignes-là
+    const lineOnly = a.entities?.length ? a.entities.filter((e) => e.route && !e.stop).map((e) => e.route) : a.routes;
+    for (const e of pairs) {
+      if (e.route) add(e.stop, e.route);
+      else if (lineOnly.length) lineOnly.forEach((r) => add(e.stop, r));
+      else add(e.stop, null);
+    }
+  }
+  return out;
+}
+
+// Un arrêt (fusionné, plusieurs stop_ids) est-il fermé pour cette ligne ? pour toutes ses lignes si routeId est absent.
+export function isStopClosed(closed, stop, routeId) {
+  if (!closed?.size) return false;
+  const sets = (stop.stop_ids || [stop.id]).map((id) => closed.get(id)).filter(Boolean);
+  if (!sets.length) return false;
+  if (sets.includes('*')) return true;
+  const shut = new Set(sets.flatMap((x) => [...x]));
+  if (routeId) return shut.has(routeId);
+  return (stop.routes || []).length > 0 && stop.routes.every((r) => shut.has(r));
 }
 
 function normalizeList(list) {
@@ -115,6 +162,8 @@ function translated(buf) {
   return best.trim();
 }
 
+const EFFECTS = [null, 'NO_SERVICE', 'REDUCED_SERVICE', 'SIGNIFICANT_DELAYS', 'DETOUR', 'ADDITIONAL_SERVICE', 'MODIFIED_SERVICE', 'OTHER_EFFECT', 'UNKNOWN_EFFECT', 'STOP_MOVED', 'NO_EFFECT', 'ACCESSIBILITY_ISSUE'];
+
 export function decodeAlerts(buf) {
   const out = [];
   fields(buf, ({ field, value }) => {
@@ -126,7 +175,7 @@ export function decodeAlerts(buf) {
       else if (f.field === 5) alert = f.value;
     });
     if (!alert) return;
-    const a = { id, routes: [], stops: [], title: '', text: '', url: '', start: 0, end: 0 };
+    const a = { id, routes: [], stops: [], entities: [], title: '', text: '', url: '', start: 0, end: 0, effect: null };
     fields(alert, (f) => {
       if (f.field === 1) { // active_period
         fields(f.value, (t) => {
@@ -134,12 +183,17 @@ export function decodeAlerts(buf) {
           if (t.field === 2 && t.value > a.end) a.end = t.value;
         });
       } else if (f.field === 5) { // informed_entity
+        const ent = { route: null, stop: null };
         fields(f.value, (e) => {
-          if (e.field === 2) a.routes.push(utf8.decode(e.value));
-          else if (e.field === 5) a.stops.push(utf8.decode(e.value));
-          else if (e.field === 4) fields(e.value, (t) => { if (t.field === 5) a.routes.push(utf8.decode(t.value)); }); // trip.route_id
+          if (e.field === 2) ent.route = utf8.decode(e.value);
+          else if (e.field === 5) ent.stop = utf8.decode(e.value);
+          else if (e.field === 4) fields(e.value, (t) => { if (t.field === 5) ent.route = utf8.decode(t.value); }); // trip.route_id
         });
-      } else if (f.field === 8) a.url = translated(f.value);
+        if (ent.route) a.routes.push(ent.route);
+        if (ent.stop) a.stops.push(ent.stop);
+        a.entities.push(ent);
+      } else if (f.field === 7) a.effect = EFFECTS[f.value] || null;
+      else if (f.field === 8) a.url = translated(f.value);
       else if (f.field === 10) a.title = translated(f.value);
       else if (f.field === 11) a.text = translated(f.value);
     });

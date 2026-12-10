@@ -283,3 +283,8 @@ h1, h2 { margin: 0; }
 .alert-empty.ok .ico { color: var(--teal-dark); }
 .alert-empty p { margin: 2px 0 0; }
 .tab { font-size: .82rem; letter-spacing: .4px; }
+
+/* Arrêt non desservi (Info trafic) */
+.stop.closed .row-title { text-decoration: line-through; color: var(--muted); }
+.stop.closed .dot { border-color: #9aa5b4 !important; }
+.closed-tag { display: inline-flex; align-items: center; gap: 4px; margin-top: 4px; padding: 2px 8px; border-radius: 10px; background: #fde8e6; color: #b3261e; font-size: .78rem; font-weight: 600; }
