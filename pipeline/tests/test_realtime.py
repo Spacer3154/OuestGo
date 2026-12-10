@@ -53,6 +53,25 @@ class RealtimeTest(unittest.TestCase):
         self.assertEqual((a["id"], a["routes"], a["title"], a["text"]), ("a1", ["R2"], "Déviation", "Rue fermée"))
         self.assertEqual((a["start"], a["end"], a["effect"]), (1000, 2000, "DETOUR"))
 
+    def test_entities(self):
+        alert = ld(5, ld(2, "R2") + ld(4, "S9")) + ld(5, ld(4, "S7")) + ld(5, ld(2, "R2") + ld(4, "S9"))
+        a = alerts_relay.parse_alerts(feed(ld(1, "a1") + ld(5, alert)))[0]
+        self.assertEqual(a["entities"], [{"route": "R2", "stop": "S9"}, {"route": None, "stop": "S7"}])
+
+    def test_temporary_stops(self):
+        import struct
+        def f32(num, x):
+            return varint(num << 3 | 5) + struct.pack("<f", x)
+        stop = ld(1, "TMP1") + ld(3, ld(1, ld(1, "Arrêt provisoire") + ld(2, "fr"))) + f32(6, 48.39) + f32(7, -4.48)
+        mod = ld(1, ld(2, "S1")) + ld(4, ld(2, "TMP1")) + ld(5, "a1")
+        tm = ld(3, "20261210") + ld(3, "20261212") + ld(4, mod)
+        out = alerts_relay.parse_temporary_stops(feed(ld(1, "s") + ld(8, stop), ld(1, "m") + ld(6, tm)))
+        self.assertEqual(len(out), 1)
+        t = out[0]
+        self.assertEqual((t["id"], t["name"], t["replaces"], t["alert_id"]), ("TMP1", "Arrêt provisoire", ["S1"], "a1"))
+        self.assertAlmostEqual(t["lat"], 48.39, places=4)
+        self.assertLess(t["start"], t["end"])
+
     def test_empty(self):
         self.assertEqual(realtime.parse_ids(feed())["entities"], 0)
 
