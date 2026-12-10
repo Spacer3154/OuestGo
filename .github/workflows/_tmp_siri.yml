@@ -1,0 +1,16 @@
+name: tmp twisto siri
+on: { push: { branches: [feat/twisto-siri] }, workflow_dispatch: {} }
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: siri SX
+        run: |
+          echo "$(cat /tmp/sx.b64)" | base64 -d | sed "s/__TS__/$(date -u +%Y-%m-%dT%H:%M:%SZ)/g" > req.xml
+          echo "=== request ==="; cat req.xml
+          echo "=== response ==="
+          curl -s -m 30 -X POST "https://api.okina.fr/gateway/cae/realtime/anshar/ws/services"             -H "Content-Type: text/xml" --data @req.xml -o resp.xml -w "HTTP %{http_code}\n"
+          echo "--- size ---"; wc -c resp.xml
+          echo "--- situations count ---"; grep -c "PtSituationElement" resp.xml || true
+          echo "--- head ---"; head -c 2500 resp.xml
+          echo "=== DONE ==="
