@@ -712,7 +712,8 @@ def main(argv=None) -> int:
                     ids = entry.pop("_ids")
                     rt_cfg = {**net.get("realtime", {}), **rt_config.get(nid, {})}
                     relayed = bool(rt_cfg.get("alerts") or cfg.get("alerts", {}).get(nid, {}).get("url")
-                                   or cfg.get("siri", {}).get(nid, {}).get("url"))
+                                   or cfg.get("siri", {}).get(nid, {}).get("url")
+                                   or cfg.get("scrape", {}).get(nid, {}).get("url"))
                     if rt_cfg:
                         block, report = realtime.check_network(rt_cfg, *ids)
                         if block:
