@@ -9,8 +9,6 @@ on:
   schedule:
     - cron: "*/10 * * * *"
   workflow_dispatch:
-  push:
-    branches: [feat/alerts-relay]   # TEMP essai
 
 permissions:
   contents: write
