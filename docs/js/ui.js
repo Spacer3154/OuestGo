@@ -74,9 +74,32 @@ export const badgeLabel = (route) => {
   return s || route?.long_name?.slice(0, 4) || '?';
 };
 
+// Lignes perturbées (Info trafic en cours) : pastille orange en bas à droite de leur badge.
+// Clé par objet ligne (les routes d'un réseau chargé sont partagées par toute l'app).
+const routeKeys = new WeakMap();
+let nextKey = 0;
+const disrupted = new Set();
+const routeKey = (route) => {
+  if (!routeKeys.has(route)) routeKeys.set(route, String(++nextKey));
+  return routeKeys.get(route);
+};
+export function setDisruptedRoutes(routes, hit) {
+  for (const r of routes || []) {
+    const k = routeKey(r);
+    const on = hit.has(r.id);
+    if (on === disrupted.has(k)) continue;
+    if (on) disrupted.add(k); else disrupted.delete(k);
+    document.querySelectorAll(`.badge[data-rk="${k}"]`).forEach((el) => el.classList.toggle('badge-alert', on));
+  }
+}
+
 export function badge(route, { big = false } = {}) {
   const el = document.createElement('span');
   el.className = big ? 'badge badge-big' : 'badge';
+  if (route && typeof route === 'object') {
+    el.dataset.rk = routeKey(route);
+    if (disrupted.has(el.dataset.rk)) el.classList.add('badge-alert');
+  }
   el.textContent = badgeLabel(route);
   el.style.background = route?.color || '#5b6b80';
   el.style.color = route?.text_color || '#fff';

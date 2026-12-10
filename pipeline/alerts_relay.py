@@ -34,6 +34,7 @@ from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from realtime import _str, _sub, fields  # noqa: E402
+import closed_stops  # noqa: E402
 
 USER_AGENT = "WestGo-alerts-relay/1.0"
 CAUSES = {1: "UNKNOWN_CAUSE", 2: "OTHER_CAUSE", 3: "TECHNICAL_PROBLEM", 4: "STRIKE", 5: "DEMONSTRATION",
@@ -473,6 +474,125 @@ def scrape_sources(cfg: dict) -> dict[str, tuple[str, str]]:
             for nid, b in cfg.get("scrape", {}).items() if b.get("url") and b.get("routes_url")}
 
 
+# --- Flux RSS public d'info trafic (ex. Astuce : https://www.myastuce.fr/fr/rss/rss-feed/disruptions) --
+# RSS 2.0 (ou Atom) : un <item> par perturbation, lignes citées dans le titre, les catégories ou le
+# texte (« Ligne F1 », « Lignes 10, 11 et T4 », « Métro »). Rattachées aux route_id via routes.json.
+
+_RSS_DATE = re.compile(r"(\d{1,2})/(\d{1,2})/(\d{4})(?:\D{1,6}(\d{1,2})[h:](\d{2}))?")
+_LINE_WORD = re.compile(r"\b(?:lignes?|ligne\s+de\s+bus|bus|tram(?:way)?s?|teor|navettes?)\s*:?\s+"
+                        r"((?:[\wÀ-ÿ]{1,12}(?:\s*(?:,|/|&|\bet\b|\bou\b|-)\s*|\s+)?){1,15})", re.I)
+
+
+def _rss_unix(s: str | None) -> int | None:
+    if not s:
+        return None
+    from email.utils import parsedate_to_datetime
+    try:
+        return int(parsedate_to_datetime(s.strip()).timestamp())
+    except (TypeError, ValueError, IndexError):
+        return _iso_unix(s)
+
+
+def rss_line_codes(text: str, route_map: dict[str, str]) -> list[str]:
+    """Codes de ligne cités (« Ligne F1 », « Lignes 10, 11 et T4 », « Métro ») -> route_id."""
+    out: list[str] = []
+
+    def add(code: str) -> bool:
+        rid = route_map.get(code) or route_map.get(code.casefold())
+        if rid and rid not in out:
+            out.append(rid)
+        return bool(rid)
+
+    for m in _LINE_WORD.finditer(text):
+        for tok in re.split(r"\s*(?:,|/|&|\bet\b|\bou\b)\s*|\s+", m.group(1)):
+            tok = tok.strip(" .:;()-")
+            if not tok:
+                continue
+            if not add(tok):
+                break  # premier mot qui n'est pas une ligne : fin de l'énumération
+    for word in ("Métro", "Metro"):
+        if re.search(rf"\b{word}\b", text):
+            add(word)
+    return out
+
+
+def parse_rss(xml_bytes: bytes, route_map: dict[str, str]) -> list[dict]:
+    try:
+        root = ET.fromstring(xml_bytes)
+    except ET.ParseError:
+        return []
+    items = [e for e in root.iter() if _ln(e.tag) in ("item", "entry")]
+    out, seen = [], set()
+    for it in items:
+        def child(*names):
+            for c in it:
+                if _ln(c.tag) in names:
+                    if c.text and c.text.strip():
+                        return c.text.strip()
+                    if c.get("href"):
+                        return c.get("href")
+            return ""
+        title = _scrape_text(child("title"))
+        text = _scrape_text(child("description", "summary", "content", "encoded"))
+        if not (title or text):
+            continue
+        cats = [_scrape_text(c.text or c.get("term") or "") for c in it if _ln(c.tag) == "category"]
+        link = child("link")
+        guid = child("guid", "id") or link
+        # dates : début / fin explicites si le flux les donne, sinon « du jj/mm/aaaa au jj/mm/aaaa »
+        start = _rss_unix(child("startDate", "start", "dateStart", "validFrom")) or None
+        end = _rss_unix(child("endDate", "end", "dateEnd", "validTo")) or None
+        if start is None and end is None:
+            ds = [m for m in _RSS_DATE.finditer(f"{title} {text}")]
+            if len(ds) >= 2:
+                start = _scrape_unix("%02d/%02d/%s" % (int(ds[0][1]), int(ds[0][2]), ds[0][3]),
+                                     f"{ds[0][4]}:{ds[0][5]}" if ds[0][4] else None)
+                end_t = f"{ds[1][4]}:{ds[1][5]}" if ds[1][4] else "23:59"
+                end = _scrape_unix("%02d/%02d/%s" % (int(ds[1][1]), int(ds[1][2]), ds[1][3]), end_t)
+        if start is None:
+            start = _rss_unix(child("pubDate", "published", "updated", "date"))
+        routes: list[str] = []
+        for c in cats:
+            for r in rss_line_codes(f"ligne {c}", route_map) or rss_line_codes(c, route_map):
+                if r not in routes:
+                    routes.append(r)
+        for r in rss_line_codes(f"{title}\n{text}", route_map):
+            if r not in routes:
+                routes.append(r)
+        blob = f"{title} {text}".casefold()
+        effect = None
+        if re.search(r"non[ -]desservi|n'(?:est|sera) pas desservi|interrompu|aucun(?:e)? (?:bus|circulation)|suspendu", blob):
+            effect = "NO_SERVICE" if re.search(r"interrompu|suspendu|aucun", blob) else "DETOUR"
+        elif re.search(r"dévi|devi", blob):
+            effect = "DETOUR"
+        elif re.search(r"retard|ralenti", blob):
+            effect = "SIGNIFICANT_DELAYS"
+        elif re.search(r"modifi|horaires? adapt|perturb", blob):
+            effect = "MODIFIED_SERVICE"
+        cause = None
+        for pat, c in ((r"travaux|chantier", "CONSTRUCTION"), (r"grève|mouvement social", "STRIKE"),
+                       (r"manifestation|cortège|match|marché|festival|course", "DEMONSTRATION"),
+                       (r"accident", "ACCIDENT"), (r"neige|verglas|intempéri|tempête|inondation", "WEATHER"),
+                       (r"panne|incident technique|problème technique", "TECHNICAL_PROBLEM")):
+            if re.search(pat, blob):
+                cause = c
+                break
+        aid = "rss-" + hashlib.sha1((guid or f"{title}|{text}").encode()).hexdigest()[:12]
+        if aid in seen:
+            continue
+        seen.add(aid)
+        out.append({"id": aid, "routes": routes, "stops": [],
+                    "entities": [{"route": r, "stop": None} for r in routes],
+                    "title": title, "text": text, "url": link if link.startswith("http") else "",
+                    "start": start, "end": end, "cause": cause, "effect": effect})
+    return out
+
+
+def rss_sources(cfg: dict) -> dict[str, tuple[str, str]]:
+    return {nid: (b["url"], b.get("routes_url", ""))
+            for nid, b in cfg.get("rss", {}).items() if b.get("url")}
+
+
 def other_feeds(cfg: dict) -> dict[str, list[str]]:
     """Flux non-alertes d'un réseau (véhicules, prochains passages, modifications de courses) :
     on y cherche les arrêts provisoires."""
@@ -492,6 +612,19 @@ def sources(cfg: dict) -> dict[str, str]:
     return feeds
 
 
+DATA_URL = "https://spacer3154.github.io/WestGo/data/"
+
+
+def resolve_closed_stops(alerts: list[dict], nid: str, data_url: str) -> int:
+    """Arrêts non desservis cités seulement dans le texte -> entités (route, stop) de l'alerte."""
+    todo = [a for a in alerts if closed_stops.closes(a) and not any(e.get("stop") for e in a.get("entities") or [])]
+    if not todo:
+        return 0
+    stops = json.loads(fetch(f"{data_url}{nid}/stops.json"))
+    net = closed_stops.Network(stops, lambda: json.loads(fetch(f"{data_url}{nid}/timetable.json")))
+    return closed_stops.resolve(todo, net)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("out", type=Path)
@@ -503,6 +636,7 @@ def main(argv=None) -> int:
     outdir.mkdir(parents=True, exist_ok=True)
     now = int(time.time())
 
+    data_url = cfg.get("relay", {}).get("data_url", DATA_URL)
     extra = other_feeds(cfg)
     siris = siri_sources(cfg)
     scrapes = scrape_sources(cfg)
@@ -511,7 +645,8 @@ def main(argv=None) -> int:
     jobs = [("rt", nid, url) for nid, url in feeds.items()]
     jobs += [("siri", nid, spec) for nid, spec in siris.items() if nid not in feeds]
     jobs += [("scrape", nid, spec) for nid, spec in scrapes.items()]
-    PRIO = {"scrape": 3, "rt": 2, "siri": 1}
+    jobs += [("rss", nid, spec) for nid, spec in rss_sources(cfg).items()]
+    PRIO = {"scrape": 3, "rss": 3, "rt": 2, "siri": 1}
 
     def work(job):
         kind, nid, spec = job
@@ -519,6 +654,12 @@ def main(argv=None) -> int:
             if kind == "siri":
                 url, ref = spec
                 alerts = parse_siri_sx(fetch_siri_sx(url, ref))
+                alerts = [a for a in alerts if not a["end"] or a["end"] >= now]
+                return nid, kind, url, (alerts, []), None
+            if kind == "rss":
+                url, routes_url = spec
+                rmap = fetch_route_map(routes_url or f"{data_url}{nid}/routes.json")
+                alerts = parse_rss(fetch(url), rmap)
                 alerts = [a for a in alerts if not a["end"] or a["end"] >= now]
                 return nid, kind, url, (alerts, []), None
             if kind == "scrape":
@@ -576,13 +717,19 @@ def main(argv=None) -> int:
             print(f"{nid}: ÉCHEC {err}", file=sys.stderr)
             index[nid] = {"ok": False, "error": err[:200]}
             continue  # le fichier précédent (s'il existe) reste en place
+        try:
+            n_res = resolve_closed_stops(a["alerts"], nid, data_url)
+        except Exception as e:  # données du réseau indisponibles : alertes publiées telles quelles
+            n_res = 0
+            print(f"{nid}: arrêts fermés non résolus ({str(e)[:120]})", file=sys.stderr)
         doc = {"generated_at": now, "source": a["src"], "alerts": a["alerts"]}
         if a["temp"]:
             doc["temporary_stops"] = a["temp"]
         (outdir / f"{nid}.json").write_text(
             json.dumps(doc, ensure_ascii=False, separators=(",", ":")), "utf-8")
         index[nid] = {"ok": True, "count": len(a["alerts"]), "temporary_stops": len(a["temp"])}
-        print(f"{nid}: {len(a['alerts'])} alerte(s), {len(a['temp'])} arrêt(s) provisoire(s)", file=sys.stderr)
+        print(f"{nid}: {len(a['alerts'])} alerte(s), {len(a['temp'])} arrêt(s) provisoire(s), "
+              f"{n_res} alerte(s) avec arrêts fermés tirés du texte", file=sys.stderr)
     (outdir / "index.json").write_text(json.dumps({"generated_at": now, "networks": index},
                                                    ensure_ascii=False, separators=(",", ":")), "utf-8")
     return 0 if any(v["ok"] for v in index.values()) else 1

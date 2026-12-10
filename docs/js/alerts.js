@@ -60,23 +60,37 @@ const closes = (a) => a.current && (a.effect === 'NO_SERVICE' || a.effect === 'S
   || ((a.effect === 'DETOUR' || a.effect === 'MODIFIED_SERVICE' || a.effect === 'REDUCED_SERVICE' || !a.effect) && CLOSED_TEXT.test(`${a.title} ${a.text}`)));
 
 // Beaucoup de réseaux ne citent les arrêts fermés que dans le texte :
-// « Les arrêts Kerbonne, Cosmao Prétôt et Castel an Daol ne sont pas desservis », « L'arrêt Duquesne n'est pas desservi ».
-const NAMES_RE = /arr[êe]ts?\s*:?\s+(.+?)\s+(?:ne\s+(?:sont|sera|seront|est)\s+(?:plus\s+|pas\s+)?desservi|n'(?:est|sera)\s+(?:plus\s+|pas\s+)?desservi|non[ -]desservis?|(?:sont|est|seront|sera)\s+(?:supprim|ferm|report|d[ée]plac))/gi;
-const key = (x) => normalize(x).replace(/[^a-z0-9]+/g, ' ').trim();
+// « Arrêts non desservis : Carpiquet Mairie et La Plaine », « L'arrêt "YQUELON - Haute-Lande" ne sera pas desservi »,
+// « Les arrêts Kerbonne et Castel an Daol ne sont pas desservis ». Le relais les résout déjà côté serveur
+// (y compris les plages « Arrêts de A à B non desservis ») : ceci n'est qu'un repli pour les flux lus en direct.
+const VERB = String.raw`(?:ne\s+(?:sont|sera|seront|est)\s+(?:plus\s+|pas\s+)?desservi|n['’](?:est|sera)\s+(?:plus\s+|pas\s+)?desservi|non[ -]desservis?|(?:sont|est|seront|sera)\s+(?:supprim|ferm|d[ée]plac))`;
+const LABEL_RE = /arr[êe]ts?\s+(?:non|pas)[ -]desservis?\s*[:\-–]\s*(.+)/i;
+const NAMES_RE = new RegExp(String.raw`arr[êe]ts?\s*:?\s+(.+?)\s+` + VERB, 'gi');
+const QUOTES = /^["'«»“”‘’\s]+|["'«»“”‘’\s.!:;]+$/g;
+const key = (x) => normalize(x).replace(/œ/g, 'oe').replace(/[^a-z0-9]+/g, ' ').replace(/\bste\b/g, 'sainte').replace(/\bst\b/g, 'saint').trim();
+const splitNames = (chunk) => chunk.split(/\.\s|\s[|▶➡→⚠]/)[0].replace(/\(.*?\)/g, '')
+  .split(/\s*,\s*|\s+et\s+|\s+ou\s+|\s*\/\s*/)
+  .map((n) => n.replace(QUOTES, '').replace(/^(?:l['’]|le |la |les )(?=\S)/, '').trim()).filter((n) => n.length > 1);
 export function stopNamesInText(text) {
   const out = [];
-  for (const line of String(text || '').split(/\n|\.\s/)) {
-    for (const m of line.matchAll(NAMES_RE)) {
-      m[1].replace(/\(.*?\)/g, '').split(/\s*,\s*|\s+et\s+/).map((n) => n.replace(/^(?:l'|le |la |les )/i, '').trim()).filter((n) => n.length > 1).forEach((n) => out.push(n));
-    }
+  for (const raw of String(text || '').split(/\n|\.\s|\s\|\s/)) {
+    const line = raw.replace(/^[\s⛔❌🚫⚠️▶️•*-]+/u, '');
+    const lab = line.match(LABEL_RE);
+    if (lab) { out.push(...splitNames(lab[1])); continue; }
+    for (const m of line.matchAll(NAMES_RE)) out.push(...splitNames(m[1]));
   }
   return out;
 }
 
+// « YQUELON - Haute-Lande » ou « ANGERS Lorraine » : la commune en capitales devant le nom est facultative
+const keysOf = (n) => {
+  const base = n.replace(QUOTES, '');
+  return [base, base.replace(/^\p{Lu}[\p{Lu}'’-]{2,}(?:\s+\p{Lu}[\p{Lu}'’-]+)*\s*(?:-\s+|\s+(?=\S*\p{Ll}))/u, ''), base.includes(' - ') ? base.split(' - ').slice(1).join(' - ') : base].map(key);
+};
 function stopsByName(net, names, routes) {
   if (!net?.stops || !names.length) return [];
-  const wanted = new Set(names.map(key));
-  return net.stops.filter((st) => wanted.has(key(st.name)) && (!routes.length || (st.routes || []).some((r) => routes.includes(r))));
+  const wanted = new Set(names.flatMap(keysOf));
+  return net.stops.filter((st) => keysOf(st.name).some((k) => wanted.has(k)) && (!routes.length || (st.routes || []).some((r) => routes.includes(r))));
 }
 
 // stop_id -> Set(route_id) des lignes qui ne le desservent plus, ou '*' pour toutes.
