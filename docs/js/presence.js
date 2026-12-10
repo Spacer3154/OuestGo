@@ -53,8 +53,10 @@ function clean(a) {
 
 async function push() {
   if (!getPlugin()) return;
-  // App en arrière-plan sans guidage : on n'affiche plus rien.
-  const cur = guide || (document.visibilityState === 'visible' ? browse : null);
+  // Le statut ne dépend pas du passage en arrière-plan : l'effacer à chaque sortie de l'app puis le
+  // renvoyer au retour forçait le SDK Discord à se reconnecter à l'app Discord, sur le fil principal
+  // Android, pile au moment où WestGo revenait au premier plan (appli grisée et figée au retour).
+  const cur = guide || browse;
   if (!cur) {
     if (last) { last = null; await plugin.clear().catch(() => {}); }
     return;
@@ -63,8 +65,6 @@ async function push() {
   last = cur;
   if (await isPresenceEnabled()) await send(cur);
 }
-
-document.addEventListener('visibilitychange', () => { push(); });
 
 /**
  * Statut pendant le guidage. a = { details, state, start?, end? } (start/end en ms depuis l'epoch).
