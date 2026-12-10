@@ -71,7 +71,9 @@ GitHub Pages les sert compressés (gzip), le poids réel transféré est environ
     {"id": "TMP1", "name": "Arrêt provisoire Liberté", "lat": 48.39, "lon": -4.48, "routes": [],
      "replaces": ["LIBE1"], "start": 1765321200, "end": 1765580399, "alert_id": "…"}]}
   ```
-  `start` / `end` en secondes Unix (`null` = sans borne), alertes terminées déjà retirées.
+  La source est le plus souvent un flux GTFS-RT ServiceAlerts ; pour les réseaux sans GTFS-RT
+  (ex. Twisto), elle est un flux **SIRI SituationExchange** officiel (Okina, open data), converti
+  au même format. `start` / `end` en secondes Unix (`null` = sans borne), alertes terminées déjà retirées.
   `routes` / `stops` = identifiants GTFS (`routes.json[].id`, `stops.json[].stop_ids`).
   `entities` : couples `informed_entity` tels que cités par le flux (`route` et/ou `stop`, l'autre à `null`),
   pour savoir quel arrêt est touché sur quelle ligne. `routes` / `stops` restent les unions à plat.
