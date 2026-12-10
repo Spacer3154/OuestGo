@@ -1,0 +1,10 @@
+name: tmp probe
+on:
+  push:
+    branches: [feat/alerts]
+jobs:
+  p:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 pipeline/probe_alerts.py
