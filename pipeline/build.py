@@ -15,6 +15,7 @@ import argparse
 import csv
 import io
 import json
+import os
 import math
 import re
 import shutil
@@ -38,6 +39,7 @@ ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CONFIG = ROOT / "pipeline" / "sources.toml"
 DEFAULT_OUT = ROOT / "docs" / "data"
 FORMAT_VERSION = 1
+REPO = os.environ.get("GITHUB_REPOSITORY", "Spacer3154/WestGo")
 USER_AGENT = "WestGo-gtfs-pipeline/1.0"
 
 csv.field_size_limit(10_000_000)
@@ -678,6 +680,7 @@ def main(argv=None) -> int:
                     entry["feed"] = src_name
                     ids = entry.pop("_ids")
                     rt_cfg = {**net.get("realtime", {}), **rt_config.get(nid, {})}
+                    relayed = bool(rt_cfg.get("alerts") or cfg.get("alerts", {}).get(nid, {}).get("url"))
                     if rt_cfg:
                         block, report = realtime.check_network(rt_cfg, *ids)
                         if block:
@@ -688,6 +691,9 @@ def main(argv=None) -> int:
                                                        "ids d'un autre GTFS : écarté" if r.get("match") is False
                                                        else "flux vide, non vérifié")
                             log(f"  temps réel {r['kind']}: {state}, CORS {r.get('cors')}")
+                    if relayed:  # relais JSON (alerts-relay.yml), lisible même sans CORS
+                        entry.setdefault("realtime", {})["alerts_json"] = (
+                            f"https://raw.githubusercontent.com/{REPO}/realtime/alerts/{nid}.json")
                     entries[nid] = entry
                 except Exception as e:  # un réseau en échec ne bloque pas les autres
                     failures.append(nid)
