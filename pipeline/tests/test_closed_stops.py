@@ -97,5 +97,23 @@ class RssTest(unittest.TestCase):
         self.assertEqual(alerts_relay.parse_rss(b"<html>", RMAP), [])
 
 
+class CitywayTest(unittest.TestCase):
+    def test_parse(self):
+        doc = {"data": [
+            {"internalId": 42, "title": "Ligne F1 : travaux", "description": "<p>Arrêt Mairie non desservi.</p>",
+             "publicationStartDate": "2026-12-01T00:00:00+01:00", "endDate": "2026-12-20T23:59:00+01:00",
+             "impactedLines": [{"lineNumber": "T4"}]},
+            {"internalId": 43, "title": "Métro interrompu", "description": "Aucune circulation."},
+        ]}
+        a, m = alerts_relay.parse_cityway(doc, RMAP)
+        self.assertEqual(a["id"], "cw-42")
+        self.assertEqual(a["routes"], ["TCAR:94", "TCAR:01"])
+        self.assertEqual(a["effect"], "DETOUR")
+        self.assertTrue(a["start"] and a["end"] > a["start"])
+        self.assertIn("disruptionId=42", a["url"])
+        self.assertEqual(m["routes"], ["TCAR:90"])
+        self.assertEqual(m["effect"], "NO_SERVICE")
+
+
 if __name__ == "__main__":
     unittest.main()

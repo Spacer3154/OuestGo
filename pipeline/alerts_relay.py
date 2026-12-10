@@ -664,6 +664,90 @@ def fetch_rss(url: str) -> bytes:
     return raw
 
 
+# --- API « disrupt » de Cityway (ex. Astuce) ----------------------------------------------------
+# Le « flux RSS » de myastuce.fr est fabriqué dans le navigateur par l'appli web à partir de
+# https://api.mrn.cityway.fr/disrupt/api/v1/fr/disruptions (JSON public : {"data": [ … ]}).
+# Le relais lit directement ce JSON. Les champs utilisés par l'appli : title, description,
+# internalId, publicationStartDate ; on prend aussi, s'ils existent, les dates d'application et
+# les lignes impactées (n'importe quel objet « line » imbriqué), sinon les lignes citées dans le texte.
+
+_CW_START = ("startDate", "applicationStartDate", "beginDate", "start", "validityStartDate", "publicationStartDate")
+_CW_END = ("endDate", "applicationEndDate", "end", "validityEndDate", "publicationEndDate")
+_CW_CODE = ("number", "lineNumber", "shortName", "code", "publicCode", "name")
+
+
+def _cw_lines(obj, out: list, inside: bool = False, depth: int = 0) -> None:
+    if depth > 6:
+        return
+    if isinstance(obj, dict):
+        is_line = inside or any("line" in str(k).lower() for k in obj) or str(obj.get("type", "")).lower() in ("line", "ligne")
+        if is_line:
+            for k in _CW_CODE:
+                v = obj.get(k)
+                if isinstance(v, (str, int)) and str(v).strip():
+                    out.append(str(v).strip())
+        for k, v in obj.items():
+            _cw_lines(v, out, inside or "line" in str(k).lower(), depth + 1)
+    elif isinstance(obj, list):
+        for v in obj:
+            _cw_lines(v, out, inside, depth + 1)
+
+
+def parse_cityway(doc, route_map: dict[str, str]) -> list[dict]:
+    items = doc.get("data") if isinstance(doc, dict) else doc
+    out = []
+    for d in items or []:
+        if not isinstance(d, dict):
+            continue
+        title = _scrape_text(str(d.get("title") or ""))
+        text = _scrape_text(str(d.get("description") or d.get("content") or ""))
+        if not (title or text):
+            continue
+        start = next((_iso_unix(d[k]) for k in _CW_START if d.get(k)), None)
+        end = next((_iso_unix(d[k]) for k in _CW_END if d.get(k)), None)
+        codes: list[str] = []
+        _cw_lines({k: v for k, v in d.items() if k not in ("title", "description")}, codes)
+        routes: list[str] = []
+        for c in codes:
+            rid = route_map.get(c) or route_map.get(c.casefold())
+            if rid and rid not in routes:
+                routes.append(rid)
+        for r in rss_line_codes(f"{title}\n{text}", route_map):
+            if r not in routes:
+                routes.append(r)
+        blob = f"{title} {text}".casefold()
+        effect = None
+        if re.search(r"interrompu|suspendu|aucun(?:e)? (?:bus|circulation)", blob):
+            effect = "NO_SERVICE"
+        elif re.search(r"non[ -]desservi|n'(?:est|sera) pas desservi|dévi|devi", blob):
+            effect = "DETOUR"
+        elif re.search(r"retard|ralenti", blob):
+            effect = "SIGNIFICANT_DELAYS"
+        elif re.search(r"modifi|horaires? adapt|perturb", blob):
+            effect = "MODIFIED_SERVICE"
+        cause = None
+        for pat, c in ((r"travaux|chantier", "CONSTRUCTION"), (r"grève|mouvement social", "STRIKE"),
+                       (r"manifestation|cortège|match|marché|festival", "DEMONSTRATION"),
+                       (r"accident", "ACCIDENT"), (r"neige|verglas|intempéri|tempête|inondation", "WEATHER"),
+                       (r"panne|incident technique|problème technique", "TECHNICAL_PROBLEM")):
+            if re.search(pat, blob):
+                cause = c
+                break
+        iid = d.get("internalId") or d.get("id") or hashlib.sha1(f"{title}|{text}".encode()).hexdigest()[:12]
+        url = f"https://www.myastuce.fr/fr/transport-public-info?context=DisruptionDetail&disruptionId={iid}" \
+            if d.get("internalId") else ""
+        out.append({"id": f"cw-{iid}", "routes": routes, "stops": [],
+                    "entities": [{"route": r, "stop": None} for r in routes],
+                    "title": title, "text": text, "url": url,
+                    "start": start, "end": end, "cause": cause, "effect": effect})
+    return out
+
+
+def cityway_sources(cfg: dict) -> dict[str, tuple[str, str]]:
+    return {nid: (b["url"], b.get("routes_url", ""))
+            for nid, b in cfg.get("cityway", {}).items() if b.get("url")}
+
+
 def rss_sources(cfg: dict) -> dict[str, tuple[str, str]]:
     return {nid: (b["url"], b.get("routes_url", ""))
             for nid, b in cfg.get("rss", {}).items() if b.get("url")}
@@ -722,7 +806,8 @@ def main(argv=None) -> int:
     jobs += [("siri", nid, spec) for nid, spec in siris.items() if nid not in feeds]
     jobs += [("scrape", nid, spec) for nid, spec in scrapes.items()]
     jobs += [("rss", nid, spec) for nid, spec in rss_sources(cfg).items()]
-    PRIO = {"scrape": 3, "rss": 3, "rt": 2, "siri": 1}
+    jobs += [("cityway", nid, spec) for nid, spec in cityway_sources(cfg).items()]
+    PRIO = {"scrape": 3, "rss": 3, "cityway": 3, "rt": 2, "siri": 1}
 
     def work(job):
         kind, nid, spec = job
@@ -730,6 +815,16 @@ def main(argv=None) -> int:
             if kind == "siri":
                 url, ref = spec
                 alerts = parse_siri_sx(fetch_siri_sx(url, ref))
+                alerts = [a for a in alerts if not a["end"] or a["end"] >= now]
+                return nid, kind, url, (alerts, []), None
+            if kind == "cityway":
+                url, routes_url = spec
+                rmap = fetch_route_map(routes_url or f"{data_url}{nid}/routes.json")
+                doc = json.loads(_get(url, USER_AGENT, "application/json"))
+                items = doc.get("data") if isinstance(doc, dict) else doc
+                if items:
+                    print(f"{nid}: API Cityway, {len(items)} perturbation(s) ; champs : {sorted(items[0])[:40]}", file=sys.stderr)
+                alerts = parse_cityway(doc, rmap)
                 alerts = [a for a in alerts if not a["end"] or a["end"] >= now]
                 return nid, kind, url, (alerts, []), None
             if kind == "rss":

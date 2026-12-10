@@ -564,8 +564,12 @@ routes_url = "https://spacer3154.github.io/WestGo/data/twisto/routes.json"
 # Flux RSS public d'info trafic du réseau (RSS 2.0 / Atom, un item par perturbation). Les lignes
 # citées (titre, catégories, texte) sont rattachées aux route_id via routes.json (`routes_url`,
 # par défaut le routes.json publié du réseau). Fusionné avec le GTFS-RT du réseau s'il existe.
-[rss.astuce]
-url = "https://www.myastuce.fr/fr/rss/rss-feed/disruptions"
+# (Aucun pour l'instant : le « RSS » de myastuce.fr est fabriqué dans le navigateur, voir [cityway].)
+
+# API JSON publique « disrupt » de Cityway : c'est elle qui alimente le flux RSS de myastuce.fr
+# (https://www.myastuce.fr/fr/rss/rss-feed/disruptions est construit dans le navigateur à partir d'elle).
+[cityway.astuce]
+url = "https://api.mrn.cityway.fr/disrupt/api/v1/fr/disruptions"
 routes_url = "https://spacer3154.github.io/WestGo/data/astuce/routes.json"
 
 # ---------------------------------------------------------------- vélos en libre-service (GBFS)
