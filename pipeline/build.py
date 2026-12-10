@@ -131,6 +131,31 @@ def download(url: str, dest: Path) -> None:
     log(f"  {dest.stat().st_size / 1e6:.1f} Mo")
 
 
+def color_key(short_name: str) -> str:
+    """Clé de rapprochement d'une ligne entre deux GTFS : « 09 » et « 9 » désignent la même."""
+    k = "".join((short_name or "").casefold().split())
+    return k.lstrip("0") or k if k.isdigit() else k
+
+
+def donor_colors(g: Gtfs, agencies: list[str]) -> dict[str, tuple[str, str]]:
+    """Couleurs des lignes d'un autre GTFS (ex. l'agrégat Atoumod), pour un réseau dont le GTFS
+    n'en publie pas. Ne lit que agency.txt et routes.txt."""
+    # mot entier : « lia » ne doit pas prendre « Liaison… »
+    wanted = [re.compile(rf"(?<!\w){re.escape(w.casefold())}(?!\w)") for w in agencies]
+    names = {r.get("agency_id", ""): r.get("agency_name", "") for r in g.rows("agency.txt")}
+    keep = {aid for aid, n in names.items() if any(w.search(n.casefold()) for w in wanted)}
+    out: dict[str, tuple[str, str]] = {}
+    for r in g.rows("routes.txt"):
+        if r.get("agency_id", "") not in keep:
+            continue
+        color = norm_color(r.get("route_color"), "")
+        if not color:
+            continue
+        out.setdefault(color_key(r.get("route_short_name", "")),
+                       (color, norm_color(r.get("route_text_color"), "#FFFFFF")))
+    return out
+
+
 # --------------------------------------------------------------------------- calendar
 
 def active_dates(g: Gtfs, service_ids: set[str], start: date, days: int) -> dict[str, set[str]]:
@@ -422,19 +447,24 @@ def build_network(net: dict, src: SourceData, settings: dict, out_dir: Path, sou
         return (order, natural_key(r.get("route_short_name") or r.get("route_long_name", "")))
 
     used_routes = {rid for rs in stop_routes.values() for rid in rs}
+    borrowed = net.get("_colors") or {}  # couleurs prises dans un autre GTFS (colors_from)
     routes_out = []
     for r in sorted((routes[rid] for rid in used_routes), key=route_sort):
         try:
             rtype = int(r.get("route_type") or 3)
         except ValueError:
             rtype = 3
+        color = norm_color(r.get("route_color"), "")
+        text_color = norm_color(r.get("route_text_color"), "#FFFFFF")
+        if not color and color_key(r.get("route_short_name", "")) in borrowed:
+            color, text_color = borrowed[color_key(r.get("route_short_name", ""))]
         routes_out.append({
             "id": r["route_id"],
             "short_name": r.get("route_short_name", ""),
             "long_name": r.get("route_long_name", ""),
             "type": rtype,
-            "color": norm_color(r.get("route_color"), "#808080"),
-            "text_color": norm_color(r.get("route_text_color"), "#FFFFFF"),
+            "color": color or "#808080",
+            "text_color": text_color,
         })
     write_json(tmp / "routes.json", routes_out)
 
@@ -659,6 +689,42 @@ def main(argv=None) -> int:
     used_ids = {n["id"] for n in direct}
 
     with tempfile.TemporaryDirectory(prefix="westgo-gtfs-") as td:
+        fetched: dict[str, tuple[Path, str]] = {}
+
+        def fetch(name: str) -> tuple[Path, str]:
+            """Zip d'une source (téléchargé une seule fois même si plusieurs réseaux s'en servent)."""
+            if name in fetched:
+                return fetched[name]
+            cfg_src = sources[name]
+            src_url = cfg_src.get("url", "")
+            if name in local:
+                zpath = Path(local[name])
+            else:
+                zpath = Path(td) / f"{name}.zip"
+                candidates = [resolve_url(cfg_src)]
+                if cfg_src.get("url") and cfg_src["url"] not in candidates:
+                    candidates.append(cfg_src["url"])  # URL fixe en secours
+                for i, src_url in enumerate(candidates):
+                    try:
+                        download(src_url, zpath)
+                        break
+                    except Exception as e:
+                        if i == len(candidates) - 1:
+                            raise
+                        log(f"  {e} : essai de l'URL de secours")
+            fetched[name] = (zpath, src_url)
+            return fetched[name]
+
+        # couleurs empruntées à un autre GTFS pour les réseaux qui n'en publient pas (colors_from)
+        for n in direct:
+            cf = n.get("colors_from")
+            if not cf or not selected(n["id"], n["source"]):
+                continue
+            try:
+                n["_colors"] = donor_colors(Gtfs(fetch(cf["source"])[0]), cf.get("agencies", []))
+                log(f"[{n['id']}] {len(n['_colors'])} couleurs de lignes prises dans {cf['source']}")
+            except Exception as e:  # sans couleurs, le réseau reste affiché (en gris)
+                log(f"  [{n['id']}] couleurs {cf['source']} indisponibles : {e}")
         for src_name, work in by_source.items():
             wanted_direct = [n for n in work["nets"] if selected(n["id"], src_name)]
             if not wanted_direct and not work["aggs"]:
@@ -669,22 +735,7 @@ def main(argv=None) -> int:
             log(f"[source {src_name}]")
             try:
                 src_cfg = sources[src_name]
-                url = src_cfg.get("url", "")
-                if src_name in local:
-                    path = Path(local[src_name])
-                else:
-                    path = Path(td) / f"{src_name}.zip"
-                    candidates = [resolve_url(src_cfg)]
-                    if src_cfg.get("url") and src_cfg["url"] not in candidates:
-                        candidates.append(src_cfg["url"])  # URL fixe en secours
-                    for i, url in enumerate(candidates):
-                        try:
-                            download(url, path)
-                            break
-                        except Exception as e:
-                            if i == len(candidates) - 1:
-                                raise
-                            log(f"  {e} : essai de l'URL de secours")
+                path, url = fetch(src_name)
                 data = SourceData(Gtfs(path), src_cfg.get("bbox"))
             except Exception as e:
                 log(f"  ÉCHEC source {src_name}: {e}")
