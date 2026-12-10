@@ -71,10 +71,12 @@ export function closedStops(alerts) {
   for (const a of alerts || []) {
     if (!closes(a)) continue;
     const pairs = a.entities?.length ? a.entities.filter((e) => e.stop) : a.stops.map((stop) => ({ stop, route: null }));
+    // lignes citées seules dans l'alerte : un arrêt cité seul est fermé pour ces lignes-là
+    const lineOnly = a.entities?.length ? a.entities.filter((e) => e.route && !e.stop).map((e) => e.route) : a.routes;
     for (const e of pairs) {
       if (e.route) add(e.stop, e.route);
-      else if (a.entities?.length || !a.routes.length) add(e.stop, null);
-      else a.routes.forEach((r) => add(e.stop, r));
+      else if (lineOnly.length) lineOnly.forEach((r) => add(e.stop, r));
+      else add(e.stop, null);
     }
   }
   return out;
