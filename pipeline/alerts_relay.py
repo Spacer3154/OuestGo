@@ -588,6 +588,71 @@ def parse_rss(xml_bytes: bytes, route_map: dict[str, str]) -> list[dict]:
     return out
 
 
+BROWSER_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+              "Chrome/131.0 Safari/537.36")
+_XML_ACCEPT = "application/rss+xml, application/atom+xml, application/xml;q=0.9, text/xml;q=0.9, */*;q=0.1"
+_HTML_ACCEPT = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+
+
+def _get(url: str, ua: str, accept: str) -> bytes:
+    req = urllib.request.Request(url, headers={"User-Agent": ua, "Accept": accept, "Accept-Language": "fr-FR,fr;q=0.9"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return r.read(20_000_000)
+
+
+def _is_feed(raw: bytes) -> bool:
+    head = raw[:4000].lstrip().lower()
+    return b"<rss" in head or b"<feed" in head or b"<rdf" in head or b"<item" in raw or b"<entry" in raw
+
+
+def rss_candidates(page_url: str, html: bytes, limit_scripts: int = 6) -> list[str]:
+    """Appli web (coquille HTML) : cherche dans ses scripts les adresses qui servent le flux RSS."""
+    from urllib.parse import urljoin
+    text = html.decode("utf-8", "replace")
+    found: list[str] = []
+    srcs = re.findall(r'<script[^>]+src="([^"]+)"', text)[:limit_scripts]
+    for src in srcs:
+        try:
+            js = _get(urljoin(page_url, src), BROWSER_UA, "*/*").decode("utf-8", "replace")
+        except Exception:
+            continue
+        for lit in re.findall(r"[\"'`]([^\"'`\s<>]{0,160}rss[^\"'`\s<>]{0,160})[\"'`]", js, re.I):
+            if "/" in lit and lit not in found:
+                found.append(lit)
+    return found
+
+
+def fetch_rss(url: str) -> bytes:
+    """Flux RSS : en-têtes XML, puis navigateur ; si on reçoit la coquille HTML d'une appli web, on
+    cherche dans ses scripts l'adresse réelle du flux et on l'essaie (tout est journalisé)."""
+    from urllib.parse import urljoin
+    raw = b""
+    for ua, accept in ((USER_AGENT, _XML_ACCEPT), (BROWSER_UA, _XML_ACCEPT), (BROWSER_UA, _HTML_ACCEPT)):
+        try:
+            raw = _get(url, ua, accept)
+        except Exception as e:
+            print(f"RSS {url} ({ua[:20]}…, {accept[:20]}…) : {str(e)[:120]}", file=sys.stderr)
+            continue
+        if _is_feed(raw):
+            return raw
+    cands = rss_candidates(url, raw)
+    print(f"RSS {url} : coquille HTML ; adresses « rss » trouvées dans les scripts : {cands[:25]}", file=sys.stderr)
+    for c in cands[:12]:
+        if "{" in c or "$" in c:
+            continue
+        full = urljoin(url, c)
+        try:
+            got = _get(full, BROWSER_UA, _XML_ACCEPT)
+        except Exception as e:
+            print(f"  essai {full} : {str(e)[:100]}", file=sys.stderr)
+            continue
+        ok = _is_feed(got)
+        print(f"  essai {full} : {len(got)} octets, flux={'oui' if ok else 'non'} {got[:120]!r}", file=sys.stderr)
+        if ok:
+            return got
+    return raw
+
+
 def rss_sources(cfg: dict) -> dict[str, tuple[str, str]]:
     return {nid: (b["url"], b.get("routes_url", ""))
             for nid, b in cfg.get("rss", {}).items() if b.get("url")}
@@ -659,7 +724,11 @@ def main(argv=None) -> int:
             if kind == "rss":
                 url, routes_url = spec
                 rmap = fetch_route_map(routes_url or f"{data_url}{nid}/routes.json")
-                alerts = parse_rss(fetch(url), rmap)
+                raw = fetch_rss(url)
+                alerts = parse_rss(raw, rmap)
+                if not alerts and b"<item" not in raw and b"<entry" not in raw:
+                    # pas un flux RSS (ex. coquille HTML d'une appli web) : on le signale dans les logs
+                    print(f"{nid}: RSS sans <item> ({len(raw)} octets) : {raw[:300]!r}", file=sys.stderr)
                 alerts = [a for a in alerts if not a["end"] or a["end"] >= now]
                 return nid, kind, url, (alerts, []), None
             if kind == "scrape":

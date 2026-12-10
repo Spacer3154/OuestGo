@@ -16,6 +16,8 @@ import { buildGraph, plan, nearbyStops, distanceM, walkMinutes, fmtTime, TRANSFE
 import { geocode } from './geocode.js';
 import { getSetting, setSetting } from './db.js';
 import { startGuidance, whenStyleReady } from './guidance.js';
+import { loadAlerts, hasAlertsSource } from './alerts.js';
+import { buildBlocked, activeBetween, legAlerts, cleanTitle } from './disruptions.js';
 
 const RECENT_KEY = 'itinerary-recent';
 const MODE = { 0: 'Tram', 1: 'Métro', 2: 'Train', 3: 'Bus', 4: 'Bateau', 5: 'Tram', 6: 'Téléphérique', 7: 'Funiculaire', 11: 'Trolley', 12: 'Monorail' };
@@ -31,7 +33,7 @@ function h(tag, attrs = {}, ...children) {
   for (const [k, v] of Object.entries(attrs || {})) {
     if (v == null || v === false) continue;
     if (k === 'class') el.className = v;
-    else if (k === 'style') Object.assign(el.style, v);
+    else if (k === 'style') for (const [prop, val] of Object.entries(v)) { if (prop.startsWith('--')) el.style.setProperty(prop, val); else if (val != null) el.style[prop] = val; }
     else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
     else el.setAttribute(k, v === true ? '' : v);
   }
@@ -45,6 +47,25 @@ function badge(route) {
     title: route?.long_name || '',
     style: { background: route?.color || '#5b6b80', color: route?.text_color || '#fff' },
   }, route?.short_name || route?.long_name || '?');
+}
+
+// Pictogramme piéton (même tracé que l'icône « directions_walk » de Material, Apache 2.0)
+const WALK_SVG = '<svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13.5 5.5c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zM9.8 8.9 7 23h2.1l1.8-8 2.1 2v6h2v-7.5l-2.1-2 .6-3C14.8 12 16.8 13 19 13v-2c-1.9 0-3.5-1-4.3-2.4l-1-1.6c-.4-.6-1-1-1.7-1-.3 0-.5.1-.8.1L6 8.3V13h2V9.6l1.8-.7"/></svg>';
+function walkIcon(cls = 'itin-walk-ico') {
+  const el = h('span', { class: cls, role: 'img', 'aria-label': 'À pied' });
+  el.innerHTML = WALK_SVG;
+  return el;
+}
+
+// Info trafic des réseaux du graphe, alertes actives entre fromSec et toSec : Map(id réseau -> alertes).
+// Chaque réseau a 3 s pour répondre : sans réseau (ou relais lent), on calcule sans perturbations.
+async function loadTraffic(nets, fromSec, toSec) {
+  const out = new Map();
+  await Promise.all(nets.filter(hasAlertsSource).map(async (net) => {
+    const list = await Promise.race([loadAlerts(net), new Promise((r) => setTimeout(r, 3000, null))]).catch(() => null);
+    if (list?.length) out.set(net.id, activeBetween(list, fromSec, toSec));
+  }));
+  return out;
 }
 
 const duration = (min) => (min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, '0')}`);
@@ -371,16 +392,25 @@ class ItineraryView {
 
     const arriveBy = this.mode.value === 'arr';
 
+    this.status.textContent = 'Calcul en cours…';
+    // perturbations : arrêts non desservis, courses supprimées, fins de service anticipées
+    const windowStart = (day.getTime() + (depMin - (arriveBy ? 480 : 0)) * 60000) / 1000;
+    const traffic = await loadTraffic(graph.networks, windowStart, windowStart + 18 * 3600);
+    if (token !== this.token) return;
+    const blocked = traffic.size ? buildBlocked(graph, traffic, day) : null;
+    this.traffic = traffic;
+    this.blocked = blocked;
+    this.legAlertCache = new WeakMap();
     await new Promise((r) => setTimeout(r, 0)); // laisse le navigateur afficher « Calcul en cours »
     let journeys = [];
     if (origins.length && targets.length && !arriveBy) {
-      journeys = plan(graph, { day, depMin, origins, targets, maxRounds: 6, horizon: 18 * 60 }, 5);
+      journeys = plan(graph, { day, depMin, origins, targets, maxRounds: 6, horizon: 18 * 60, blocked }, 5);
     } else if (origins.length && targets.length) {
       // « Arriver avant » : on cherche sur une fenêtre qui précède l'heure voulue (de plus en plus large)
       // (la première qui donne un trajet arrivé à temps) et on garde ceux qui partent le plus tard.
       for (const back of [30, 60, 120, 240, 480]) {
         const start = Math.max(0, depMin - back);
-        const js = plan(graph, { day, depMin: start, origins, targets, maxRounds: 6, horizon: depMin - start }, 6)
+        const js = plan(graph, { day, depMin: start, origins, targets, maxRounds: 6, horizon: depMin - start, blocked }, 6)
           .filter((j) => j.arrMin <= depMin);
         if (js.length) {
           journeys = js.sort((a, b) => b.depMin - a.depMin || a.arrMin - b.arrMin).slice(0, 4).sort((a, b) => a.depMin - b.depMin);
@@ -440,7 +470,7 @@ class ItineraryView {
       const parts = [];
       j.legs.forEach((l, k) => {
         if (k) parts.push(h('span', { class: 'itin-chev' }, '›'));
-        if (l.mode === 'walk') parts.push(h('span', { class: 'itin-walk' }, '🚶', l.minutes >= 3 ? h('small', {}, l.minutes) : null));
+        if (l.mode === 'walk') parts.push(h('span', { class: 'itin-walk' }, walkIcon(), l.minutes >= 3 ? h('small', {}, l.minutes) : null));
         else parts.push(h('span', { class: 'itin-mode' }, h('span', { class: 'itin-micon', 'aria-label': MODE[l.route.type] || 'Bus' }, ICON[l.route.type] || '🚌'), badge(l.route)));
       });
       const firstRide = j.legs.find((l) => l.mode === 'transit');
@@ -449,6 +479,9 @@ class ItineraryView {
       const tags = [];
       if (journeys.length > 1 && j.arrMin - j.depMin === fastest && journeys.some((o) => o.arrMin - o.depMin > fastest)) tags.push(h('span', { class: 'itin-tag' }, 'Le plus rapide'));
       if (soon != null) tags.push(h('span', { class: 'itin-tag itin-tag-soon' }, soon === 0 ? 'Maintenant' : `Dans ${soon} min`));
+      if (j.legs.some((l) => this.alertsFor(l).length)) tags.push(h('span', { class: 'itin-tag itin-tag-traffic' }, '⚠ Info trafic'));
+      const skipped = j.legs.reduce((n, l) => n + (l.stops || []).filter((st) => st.closed).length, 0);
+      if (skipped) tags.push(h('span', { class: 'itin-tag itin-tag-closed' }, `${skipped} arrêt${skipped > 1 ? 's' : ''} non desservi${skipped > 1 ? 's' : ''} sur le trajet`));
       const card = h('button', { class: 'itin-card', type: 'button', onclick: () => this.renderDetail(j) },
         h('div', { class: 'itin-card-top' },
           h('span', { class: 'itin-times' }, `${timeLabel(j.depMin)} → ${timeLabel(j.arrMin)}`),
@@ -459,7 +492,7 @@ class ItineraryView {
         h('div', { class: 'itin-card-bottom' },
           firstRide ? `Départ ${fmtTime(firstRide.dep)} de ${this.graph.stops[firstRide.from].name}` : '',
           ' · ', j.transfers === 0 ? 'Direct' : `${j.transfers} correspondance${j.transfers > 1 ? 's' : ''}`,
-          walked >= 50 ? ` · 🚶 ${distLabel(walked)}` : ''),
+          walked >= 50 ? ` · ${distLabel(walked)} à pied` : ''),
       );
       if (i === 0) card.classList.add('itin-first');
       return card;
@@ -477,6 +510,14 @@ class ItineraryView {
         class: `itin-chip${this.sort === key ? ' on' : ''}`, type: 'button', role: 'radio', 'aria-checked': String(this.sort === key),
         onclick: () => { this.sort = key; this.renderResults(...this.lastRender); },
       }, label))));
+    }
+    const b = this.blocked;
+    if (b && (b.closedCount || b.cancelledCount)) {
+      const bits = [];
+      if (b.closedCount) bits.push(`${b.closedCount} arrêt${b.closedCount > 1 ? 's' : ''} non desservi${b.closedCount > 1 ? 's' : ''}`);
+      if (b.suspended.length) bits.push(`ligne${b.suspended.length > 1 ? 's' : ''} ${b.suspended.join(', ')} interrompue${b.suspended.length > 1 ? 's' : ''}`);
+      else if (b.cancelledCount) bits.push('courses supprimées');
+      cards.push(h('p', { class: 'itin-traffic-note' }, `⚠ Info trafic prise en compte : ${bits.join(', ')}.`));
     }
     this.list.replaceChildren(...cards);
     if (journeys.length) {
@@ -516,7 +557,8 @@ class ItineraryView {
     j.legs.forEach((l, k) => {
       if (l.mode === 'walk') {
         const dest = l.to == null ? toLabel : stopName(l.to);
-        steps.push(row('itin-tl-walk', '', '🚶', h('span', {}, h('strong', {}, `${walkMinutes(l.dist)} min à pied`), ` · ${distLabel(l.dist * 1.25)}`),
+        steps.push(row('itin-tl-walk', '', walkIcon('itin-walk-chip'),
+          h('span', {}, h('strong', {}, `${walkMinutes(l.dist)} min à pied`), h('span', { class: 'itin-muted' }, ` · ${distLabel(l.dist * 1.25)}`)),
           h('small', {}, `jusqu'à ${dest}`)));
         return;
       }
@@ -530,18 +572,42 @@ class ItineraryView {
         steps.push(row('itin-tl-wait', '', '⏱', h('span', { class: `itin-wait itin-wait-${cls}` }, w <= 0 ? 'Correspondance serrée' : `${w} min d'attente`)));
       }
       const inner = l.stops.slice(1, -1);
+      const shut = inner.filter((st) => st.closed).length;
       const color = l.route.color || '#5b6b80';
+      const stopRow = (cls, time, ...name) => h('li', { class: `itin-rs ${cls}` },
+        h('span', { class: 'itin-rs-time' }, time), h('span', { class: 'itin-rs-gut', 'aria-hidden': 'true' }), h('div', { class: 'itin-rs-name' }, ...name));
+      const stopsList = h('ol', { class: 'itin-ride-stops' });
+      const toggle = inner.length ? h('button', {
+        class: 'itin-rs-more', type: 'button', 'aria-expanded': 'false',
+        onclick: (e) => {
+          const open = stopsList.classList.toggle('open');
+          e.currentTarget.setAttribute('aria-expanded', String(open));
+        },
+      }, h('span', { class: 'itin-rs-chev', 'aria-hidden': 'true' }),
+      h('span', {}, `${inner.length} arrêt${inner.length > 1 ? 's' : ''} · ${duration(l.arr - l.dep)}`,
+        shut ? h('span', { class: 'itin-rs-shut' }, ` · dont ${shut} non desservi${shut > 1 ? 's' : ''}`) : null)) : null;
+      stopsList.append(
+        stopRow('itin-rs-board', fmtTime(l.dep), h('small', {}, 'Monter à'), h('strong', {}, stopName(l.from))),
+        inner.length ? stopRow('itin-rs-toggle', '', toggle) : '',
+        ...inner.map((st) => stopRow(`itin-rs-stop${st.closed ? ' itin-rs-closed' : ''}`, st.closed ? '' : fmtTime(st.time),
+          h('span', { class: 'itin-rs-label' }, stopName(st.stop)),
+          st.closed ? h('span', { class: 'itin-rs-badge' }, 'Non desservi') : null)),
+        stopRow('itin-rs-alight', fmtTime(l.arr), h('small', {}, 'Descendre à'), h('strong', {}, stopName(l.to))),
+      );
+      const alerts = this.alertsFor(l);
       const ride = h('li', { class: 'itin-ride', style: { '--line': color } },
         h('div', { class: 'itin-ride-head' },
           h('span', { class: 'itin-micon' }, ICON[l.route.type] || '🚌'), badge(l.route),
-          h('span', { class: 'itin-ride-dir' }, h('strong', {}, l.headsign), h('small', {}, `${MODE[l.route.type] || 'Bus'} · ${l.net.name}`))),
-        h('ol', { class: 'itin-ride-stops' },
-          h('li', { class: 'itin-rs itin-rs-board' }, h('span', { class: 'itin-rs-time' }, fmtTime(l.dep)), h('span', { class: 'itin-rs-name' }, h('small', {}, 'Monter à'), h('strong', {}, stopName(l.from)))),
-          inner.length ? h('li', { class: 'itin-rs itin-rs-inner' }, h('span', { class: 'itin-rs-time' }),
-            h('details', {},
-              h('summary', {}, `${inner.length} arrêt${inner.length > 1 ? 's' : ''} intermédiaire${inner.length > 1 ? 's' : ''} · ${duration(l.arr - l.dep)}`),
-              h('ol', {}, inner.map((st) => h('li', {}, h('span', {}, fmtTime(st.time)), stopName(st.stop)))))) : null,
-          h('li', { class: 'itin-rs itin-rs-alight' }, h('span', { class: 'itin-rs-time' }, fmtTime(l.arr)), h('span', { class: 'itin-rs-name' }, h('small', {}, 'Descendre à'), h('strong', {}, stopName(l.to))))));
+          h('span', { class: 'itin-ride-dir' }, h('small', {}, 'Direction'), h('strong', {}, l.headsign),
+            h('small', {}, `${MODE[l.route.type] || 'Bus'} · ${l.net.name}`))),
+        alerts.length ? h('details', { class: 'itin-ride-alert' },
+          h('summary', {}, h('span', { 'aria-hidden': 'true' }, '⚠'),
+            h('span', {}, alerts.length > 1 ? `Info trafic : ${alerts.length} perturbations sur ce trajet` : cleanTitle(alerts[0].title || alerts[0].text)),
+            h('span', { class: 'itin-rs-chev', 'aria-hidden': 'true' })),
+          alerts.map((a) => h('div', { class: 'itin-ride-alert-item' },
+            alerts.length > 1 ? h('strong', {}, cleanTitle(a.title)) : null,
+            a.text ? h('p', {}, a.text.replace(/\s+\|\s+/g, '\n').trim()) : null))) : null,
+        stopsList);
       steps.push(ride);
     });
     steps.push(row('itin-tl-end itin-tl-dest', fmtTime(j.arrMin), null, h('strong', {}, toLabel)));
@@ -564,13 +630,24 @@ class ItineraryView {
           h('span', { class: 'itin-dur' }, duration(j.arrMin - j.depMin))),
         this.timeline(j),
         h('small', {}, j.transfers === 0 ? 'Direct' : `${j.transfers} correspondance${j.transfers > 1 ? 's' : ''}`,
-          walkDist(j) >= 50 ? ` · 🚶 ${distLabel(walkDist(j))}` : '', ' · horaires théoriques')),
+          walkDist(j) >= 50 ? ` · ${distLabel(walkDist(j))} à pied` : '', ' · horaires théoriques')),
       h('ol', { class: 'itin-trip' }, steps),
       h('div', { class: 'itin-start-wrap' }, start),
     );
     this.body.scrollTop = 0;
     if (this.mapSlot) this.showMap(j, { fit: true, into: this.mapSlot }).catch(() => {});
     else this.drawOnMap(j, { fit: true });
+  }
+
+  // Alertes d'info trafic qui concernent ce tronçon (mémorisées par tronçon).
+  alertsFor(l) {
+    if (l.mode !== 'transit' || !this.traffic?.size) return [];
+    let list = this.legAlertCache?.get(l);
+    if (!list) {
+      list = legAlerts(this.graph, l, this.traffic.get(l.net.id), this.day);
+      this.legAlertCache?.set(l, list);
+    }
+    return list;
   }
 
   backToResults() {

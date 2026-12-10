@@ -246,3 +246,73 @@
 .guide { max-height: 64vh; }
 .guide-card:has(+ .guide-siv:not([hidden])) .guide-big { font-size: 1.6rem; }
 .itin-now { width: 36px; height: 36px; padding: 0; display: grid; place-items: center; font-size: 1.1rem; }
+
+/* Fenêtre flottante du guidage (Android, Picture-in-Picture) : la carte et un bandeau façon navigation */
+.guide-pip { display: none; }
+html.pip #appbar, html.pip .banners, html.pip .itin-host.guiding > .guide,
+html.pip .maplibregl-ctrl-top-right, html.pip .maplibregl-ctrl-bottom-right, html.pip .maplibregl-ctrl-bottom-left { display: none !important; }
+html.pip .view.with-map { padding: 0; }
+html.pip .itin-host.guiding > .itin-map { min-height: 0; border-radius: 0; }
+html.pip .guide-pip { display: flex; align-items: center; gap: 8px; flex: none; padding: 6px 8px; background: #0f5c55; color: #fff; }
+html.pip .guide-pip-arrived { background: #166534; }
+.guide-pip-badge { flex: none; min-width: 28px; padding: 3px 6px; border-radius: 7px; font-weight: 800; font-size: 14px; text-align: center; }
+.guide-pip-icon { flex: none; font-size: 22px; line-height: 1; }
+.guide-pip-txt { display: grid; min-width: 0; }
+.guide-pip-txt strong { font-size: 15px; line-height: 1.2; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.guide-pip-txt span { font-size: 12px; opacity: .8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---- 0.2.18 : itinéraire plus lisible ---- */
+.itin-walk-ico { display: inline-flex; font-size: 1.15rem; }
+.itin-walk { gap: 1px; align-items: center; }
+.itin-muted { color: var(--itin-muted); }
+/* Marche : pastille ronde avec le piéton, posée sur les pointillés */
+.itin-walk-chip { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; font-size: 1.2rem;
+  background: var(--bg-2, #f2f5f9); color: var(--itin-fg); border: 2px solid var(--itin-muted); position: relative; z-index: 1; }
+.itin-tl-walk .itin-tl-dot { background: none; }
+.itin-tl-walk { min-height: 64px; }
+.itin-tl-walk .itin-tl-main strong { font-size: 1.02rem; }
+
+/* Bloc véhicule : la couleur de la ligne relie montée, arrêts et descente */
+.itin-ride-dir small:first-child { font-size: .72rem; text-transform: uppercase; letter-spacing: .4px; }
+.itin-ride-stops { padding: 6px 0 10px; }
+.itin-rs { grid-template-columns: 52px 22px 1fr; column-gap: 8px; gap: 0 8px; padding: 0 12px 0 0; min-height: 30px; }
+.itin-rs-name { padding-left: 0; padding-block: 3px; }
+.itin-rs-board .itin-rs-name::before, .itin-rs-alight .itin-rs-name::before { display: none; }
+.itin-rs-gut { position: relative; align-self: stretch; }
+.itin-rs-gut::before { content: ""; position: absolute; left: 50%; top: 0; bottom: 0; width: 6px; margin-left: -3px; background: var(--line); }
+.itin-rs-board .itin-rs-gut::before { top: 50%; }
+.itin-rs-alight .itin-rs-gut::before { bottom: 50%; }
+.itin-rs-gut::after { content: ""; position: absolute; left: 50%; top: 50%; border-radius: 50%; box-sizing: border-box; }
+.itin-rs-board .itin-rs-gut::after, .itin-rs-alight .itin-rs-gut::after { width: 18px; height: 18px; margin: -9px 0 0 -9px; background: var(--itin-bg); border: 4px solid var(--line); }
+.itin-rs-stop .itin-rs-gut::after { width: 10px; height: 10px; margin: -5px 0 0 -5px; background: var(--itin-bg); border: 2px solid var(--line); }
+.itin-rs-board, .itin-rs-alight { min-height: 52px; }
+.itin-rs-stop { min-height: 28px; font-size: .92rem; color: var(--itin-muted); }
+.itin-rs-stop .itin-rs-time { font-weight: 600; font-size: .88rem; }
+.itin-rs-stop .itin-rs-name { flex-direction: row; align-items: center; gap: 8px; flex-wrap: wrap; }
+.itin-ride-stops:not(.open) .itin-rs-stop { display: none; }
+.itin-rs-more { display: inline-flex; align-items: center; gap: 6px; border: 0; background: none; color: var(--itin-muted); padding: 6px 0; font-size: .92rem; text-align: left; }
+.itin-rs-chev { display: inline-block; flex: none; width: 7px; height: 7px; margin: 0 4px 0 2px; border: solid currentColor; border-width: 0 2px 2px 0;
+  transform: rotate(-45deg); transition: transform .2s ease; }
+.itin-ride-stops.open .itin-rs-chev, .itin-ride-alert[open] summary .itin-rs-chev { transform: rotate(45deg); }
+.itin-rs-shut { color: #c2410c; font-weight: 600; }
+.itin-rs-closed .itin-rs-label { text-decoration: line-through; opacity: .7; }
+.itin-rs-closed .itin-rs-gut::after { background: var(--itin-muted); border-color: var(--itin-muted); }
+.itin-rs-badge { font-size: .72rem; font-weight: 700; padding: 1px 7px; border-radius: 999px; background: #ffedd5; color: #9a3412; }
+
+/* Info trafic */
+.itin-tag-traffic, .itin-tag-closed { background: #ffedd5; color: #9a3412; }
+.itin-traffic-note { margin: 2px 4px; color: var(--itin-muted); font-size: .85rem; }
+.itin-ride-alert { margin: 4px 12px 2px; border-radius: 10px; background: #fff7ed; color: #7c2d12; font-size: .9rem; }
+.itin-ride-alert summary { cursor: pointer; display: flex; gap: 8px; align-items: baseline; padding: 8px 10px; font-weight: 600; list-style: none; }
+.itin-ride-alert summary::-webkit-details-marker { display: none; }
+.itin-ride-alert summary > span:nth-child(2) { flex: 1; min-width: 0; }
+.itin-ride-alert-item { padding: 0 10px 8px 30px; }
+.itin-ride-alert-item p { margin: 2px 0 0; white-space: pre-line; font-weight: 400; }
+@media (prefers-color-scheme: dark) {
+  .itin-tag-traffic, .itin-tag-closed, .itin-rs-badge { background: #431407; color: #fed7aa; }
+  .itin-ride-alert { background: #431407; color: #fed7aa; }
+  .itin-rs-shut { color: #fdba74; }
+}
+.itin-ride-alert summary .itin-rs-chev { align-self: center; flex: none; }
+.itin-ride-alert summary { align-items: center; }
+.itin-ride { border-left: 0; }

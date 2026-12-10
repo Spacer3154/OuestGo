@@ -3,6 +3,7 @@ package io.github.spacer3154.westgo;
 import android.Manifest;
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Color;
 import android.location.Location;
 import android.media.AudioAttributes;
 import android.media.AudioManager;
@@ -25,6 +26,8 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
 import java.util.Locale;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 /**
  * Guidage en arrière-plan : démarre / arrête le service GuidanceService, relaie ses positions au
@@ -110,11 +113,71 @@ public class BackgroundGuidancePlugin extends Plugin implements GuidanceService.
     public void update(PluginCall call) {
         final String title = call.getString("title");
         final String text = call.getString("text");
+        final GuidanceService.Look look = new GuidanceService.Look();
+        try {
+            JSObject d = call.getData();
+            if (d.has("icon")) look.icon = d.getString("icon");
+            if (d.has("badge")) look.badge = d.getString("badge");
+            look.badgeColor = color(d.optString("badgeColor", null), look.badgeColor);
+            look.badgeText = color(d.optString("badgeText", null), look.badgeText);
+            if (d.has("chip")) look.chip = d.getString("chip");
+            if (d.has("progress")) look.progress = (int) Math.round(Math.max(0, Math.min(1, d.getDouble("progress"))) * 1000);
+            JSONArray segs = d.optJSONArray("segments");
+            if (segs != null) {
+                look.segLen = new int[segs.length()];
+                look.segColor = new int[segs.length()];
+                for (int i = 0; i < segs.length(); i++) {
+                    JSONObject o = segs.getJSONObject(i);
+                    look.segLen[i] = (int) Math.round(o.optDouble("len", 0) * 1000);
+                    look.segColor[i] = color(o.optString("color", null), 0xFF1A5CFF);
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Notification de guidage", e);
+        }
         main.post(() -> {
             GuidanceService s = GuidanceService.instance;
-            if (s != null) s.setText(title, text);
+            if (s != null) s.setText(title, text, look);
         });
         call.resolve();
+    }
+
+    private static int color(String hex, int def) {
+        if (hex == null || hex.isEmpty()) return def;
+        try {
+            return Color.parseColor(hex.startsWith("#") ? hex : "#" + hex);
+        } catch (IllegalArgumentException e) {
+            return def;
+        }
+    }
+
+    // ---------------------------------------------------------------- fenêtre flottante (Picture-in-Picture)
+
+    private static BackgroundGuidancePlugin current;
+
+    @Override
+    public void load() {
+        current = this;
+    }
+
+    /** Active / coupe le passage en fenêtre flottante quand on quitte l'app pendant le guidage. */
+    @PluginMethod
+    public void setPip(PluginCall call) {
+        final boolean on = Boolean.TRUE.equals(call.getBoolean("enabled", false));
+        getActivity().runOnUiThread(() -> {
+            JSObject ret = new JSObject();
+            ret.put("supported", getActivity() instanceof MainActivity && ((MainActivity) getActivity()).setPipEnabled(on));
+            call.resolve(ret);
+        });
+    }
+
+    /** Appelé par MainActivity à l'entrée / la sortie de la fenêtre flottante. */
+    static void onPipChanged(boolean active) {
+        BackgroundGuidancePlugin p = current;
+        if (p == null) return;
+        JSObject o = new JSObject();
+        o.put("active", active);
+        p.notifyListeners("pip", o, true);
     }
 
     @PluginMethod
@@ -236,6 +299,7 @@ public class BackgroundGuidancePlugin extends Plugin implements GuidanceService.
 
     @Override
     protected void handleOnDestroy() {
+        if (current == this) current = null;
         stopService();
         main.removeCallbacksAndMessages(null);
         if (tts != null) {

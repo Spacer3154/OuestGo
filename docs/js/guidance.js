@@ -16,7 +16,7 @@
 import { distanceM, walkMinutes, fmtTime } from './raptor.js';
 import { getSetting, setSetting } from './db.js';
 import { setPresence, clearPresence } from './presence.js';
-import { backgroundSupported, startBackground, updateBackground, nativeAlert, nativeSilence, stopBackground } from './background.js';
+import { backgroundSupported, startBackground, updateBackground, nativeAlert, nativeSilence, stopBackground, setPip } from './background.js';
 
 const GPS_FRESH_MS = 45000;
 const ARRIVE_M = 35;
@@ -203,10 +203,12 @@ class Guidance {
         text: `Trajet vers ${this.to.label}`,
         onFix: (f) => { if (!this.stopped) this.onFix({ ...f, accuracy: f.accuracy || 50, at: Date.now() }); },
         onStop: () => { if (!this.stopped) this.onExit(); },
+        onPip: (on) => this.setPipMode(on),
       });
       if (r.ok) {
         this.bgHandles = r.handles;
         if (this.stopped) { stopBackground(this.bgHandles); return; }
+        setPip(true);
         this.lastKey = ''; // envoie le texte de l'étape en cours à la notification
         this.update();
         return;
@@ -223,17 +225,84 @@ class Guidance {
     } else { this.gpsError = 'unavailable'; this.update(); }
   }
 
-  // Texte court de la notification de guidage (titre + grand chiffre et première ligne).
+  // Notification façon navigation : consigne, heure d'arrivée, pastille de ligne et barre du trajet.
   notifText(m = this.model()) {
     const flat = (l) => (Array.isArray(l) ? l.map((x) => (typeof x === 'string' ? x : x.textContent)).join('') : String(l ?? ''));
-    return { title: flat(m.title), text: [m.big, m.lines[0] && flat(m.lines[0])].filter(Boolean).join(' · ') };
+    const s = this.step;
+    const leg = s.kind === 'wait' || s.kind === 'ride' ? s.leg : null;
+    const look = {
+      icon: s.kind === 'walk' ? '🚶' : s.kind === 'arrived' ? '🏁' : m.icon,
+      chip: s.kind === 'arrived' ? 'Arrivé' : m.big && m.big.length <= 12 ? m.big : '',
+      ...this.progressBar(),
+    };
+    if (leg) {
+      look.badge = leg.route.short_name && leg.route.short_name.length <= 5 ? leg.route.short_name : (this.ui.MODE[leg.route.type] || 'Bus');
+      look.badgeColor = leg.route.color || '#5b6b80';
+      look.badgeText = leg.route.text_color || '#ffffff';
+    }
+    const arr = s.kind === 'arrived' ? 'Trajet terminé' : `Arrivée à ${fmtTime(this.journey.arrMin)}`;
+    return { title: flat(m.title), text: [m.big, arr].filter(Boolean).join(' · '), look, sub: flat(m.lines[0] || '') };
+  }
+
+  // Barre de progression : un segment par trajet à pied (gris) ou en véhicule (couleur de la ligne).
+  progressBar() {
+    const legs = this.journey.legs;
+    const t0 = legs[0]?.dep ?? this.journey.depMin;
+    const t1 = legs[legs.length - 1]?.arr ?? this.journey.arrMin;
+    const span = Math.max(1, t1 - t0);
+    const segments = [];
+    let prev = t0;
+    for (const l of legs) {
+      const end = Math.max(prev, l.arr);
+      segments.push({ len: (end - prev) / span, color: l.mode === 'walk' ? '#9aa5b4' : (l.route.color || '#1a5cff') });
+      prev = end;
+    }
+    // position : l'heure, bornée par l'étape en cours (ou l'avancement entre les arrêts pendant le trajet)
+    const s = this.step;
+    let t = this.nowMin();
+    if (s.kind === 'arrived') t = t1;
+    else if (s.kind === 'ride') {
+      const k = Math.min(s.pts.length - 1, Math.floor(this.progress));
+      const a = s.pts[k]?.time ?? s.leg.dep;
+      const b = s.pts[Math.min(s.pts.length - 1, k + 1)]?.time ?? s.leg.arr;
+      t = Math.max(a, Math.min(b, a + (this.progress - k) * (b - a), t));
+    } else {
+      const start = s.kind === 'wait' ? (s.leg.dep - 0.01) : s.leg.dep;
+      const end = s.kind === 'wait' ? s.leg.dep : s.leg.arr;
+      t = Math.max(Math.min(start, end), Math.min(end, t));
+    }
+    return { progress: Math.max(0, Math.min(1, (t - t0) / span)), segments };
+  }
+
+  // Fenêtre flottante (Android) : la carte et un bandeau avec l'étape en cours.
+  setPipMode(on) {
+    if (this.stopped) return;
+    document.documentElement.classList.toggle('pip', on);
+    if (on) { this.follow = true; this.recenterBtn.hidden = true; }
+    this.updatePipBar();
+    // la carte change de taille avec la fenêtre
+    setTimeout(() => { this.map?.resize?.(); if (on) this.recenter(); }, 150);
+  }
+
+  updatePipBar(n = this.notifText()) {
+    if (!this.pipBar) return;
+    const { h } = this;
+    const l = n.look;
+    const icon = l.badge
+      ? h('span', { class: 'guide-pip-badge', style: { background: l.badgeColor, color: l.badgeText } }, l.badge)
+      : h('span', { class: 'guide-pip-icon' }, l.icon);
+    this.pipBar.className = `guide-pip guide-pip-${this.step.kind}`;
+    this.pipBar.replaceChildren(icon,
+      h('div', { class: 'guide-pip-txt' }, h('strong', {}, n.title), h('span', {}, n.text)));
   }
 
   stop() {
     if (this.stopped) return;
     this.stopped = true;
     if (this.watchId != null) navigator.geolocation.clearWatch(this.watchId);
-    if (this.bgHandles) stopBackground(this.bgHandles);
+    if (this.bgHandles) { setPip(false); stopBackground(this.bgHandles); }
+    document.documentElement.classList.remove('pip');
+    this.pipBar?.remove();
     nativeSilence();
     clearInterval(this.timer);
     document.removeEventListener('visibilitychange', this.onVisible);
@@ -469,7 +538,8 @@ class Guidance {
       this.siv,
       h('details', { class: 'guide-more' }, h('summary', {}, 'Tout le trajet'), this.list));
     this.updateVoiceBtn();
-    this.host.append(this.panel);
+    this.pipBar = h('div', { class: 'guide-pip', 'aria-hidden': 'true' });
+    this.host.append(this.panel, this.pipBar);
     this.buildSiv();
   }
 
@@ -616,7 +686,8 @@ class Guidance {
     this.lastKey = key;
     if (this.bgHandles) {
       const n = this.notifText(m);
-      updateBackground(n.title, n.text);
+      updateBackground(n.title, n.text, n.look);
+      this.updatePipBar(n);
     }
     this.panel.querySelector('.guide-count').textContent = `Étape ${Math.min(this.i + 1, this.steps.length)} / ${this.steps.length}`;
     let action = null;

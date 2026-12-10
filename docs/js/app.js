@@ -621,8 +621,18 @@ async function renderStop(netId, stopId, _query, alive) {
   view.replaceChildren(actions, h('div.deps-head', h('h2.list-title', 'Lignes'), h('div.waits', h('span', 'Prochain'), h('span', 'Suivant'))), list, note);
 
   const open = new Set();
+  // arrêts non desservis d'après l'Info trafic : réseau -> Map(stop_id -> lignes fermées)
+  const closedByNet = async (groups) => {
+    const out = new Map();
+    await Promise.all([...new Set(groups.map((g) => g.net))].filter(hasAlertsSource).map(async (net) => {
+      const list = await loadAlerts(net).catch(() => null);
+      if (list) out.set(net.id, closedStops(list, net));
+    }));
+    return out;
+  };
   const draw = async () => {
     const groups = await placeDepartures(place);
+    const closed = await closedByNet(groups);
     if (!alive()) return;
     note.replaceChildren(...(groups.live
       ? [liveIcon(), ' Horaires en direct quand l\'icône est affichée, sinon théoriques.']
@@ -636,14 +646,17 @@ async function renderStop(netId, stopId, _query, alive) {
     list.replaceChildren(...groups.map((g) => {
       const k = `${g.net.id}|${g.routeId}|${g.headsign}`;
       const [first, second] = g.times;
-      const row = h('li.dep' + (open.has(k) ? '.open' : ''),
+      const shut = isStopClosed(closed.get(g.net.id), g.stop, g.routeId);
+      const row = h('li.dep' + (open.has(k) ? '.open' : '') + (shut ? '.closed' : ''),
         h('button.row', { type: 'button', 'aria-expanded': String(open.has(k)), onclick: () => { open.has(k) ? open.delete(k) : open.add(k); draw(); } },
           badge(g.route),
-          h('div.row-main', h('div.row-title', '→ ', g.headsign)),
-          h('div.waits', waitCell(first), waitCell(second)),
+          h('div.row-main', h('div.row-title', '→ ', g.headsign),
+            shut ? h('div.dep-closed', icon('close', { size: 14 }), 'Arrêt non desservi pour le moment') : null),
+          shut ? null : h('div.waits', waitCell(first), waitCell(second)),
           icon('chevron', { cls: 'chev' }),
         ),
         open.has(k) ? h('div.dep-more',
+          shut ? h('p.small.dep-closed-note', 'Cet arrêt n\'est pas desservi par cette ligne en ce moment (voir l\'Info trafic de la ligne). Horaires théoriques ci-dessous.') : null,
           timeGrid(g.times),
           h('a.link', { href: lineHref(g.net.id, g.routeId, `?arret=${encodeURIComponent(g.stop.id)}&dir=${encodeURIComponent(g.headsign)}`) }, 'Voir la ligne et les véhicules →'),
         ) : null,
