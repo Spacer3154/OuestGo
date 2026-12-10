@@ -274,6 +274,8 @@ name = "LiA"
 city = "Le Havre"
 region = "normandie"
 source = "lia"
+# Le GTFS LiA ne publie aucune couleur de ligne : on reprend celles de LiA dans l'agrégat Atoumod.
+colors_from = { source = "atoumod", agencies = ["lia"] }
 
 [[networks]]
 id = "cap-cotentin"
