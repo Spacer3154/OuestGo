@@ -10,10 +10,14 @@ export function fields(buf, fn) {
   const varint = () => {
     let result = 0;
     let mul = 1;
+    let n = 0;
+    let lo = 0; // 32 bits de poids faible : un int32 négatif est codé sur 10 octets
     for (;;) {
       const b = buf[pos++];
+      if (n < 5) lo |= (b & 0x7f) << (7 * n);
+      n++;
       result += (b & 0x7f) * mul;
-      if (b < 0x80) return result;
+      if (b < 0x80) return n === 10 ? lo | 0 : result;
       mul *= 128;
     }
   };
@@ -174,4 +178,88 @@ export function placeLive(vehicles, directions, di) {
     out.push({ at, next: Math.min(at + 1, d.stops.length - 1), between, frac: between ? frac : 0, live: true, vehicle: v });
   }
   return out.sort((a, b) => a.at - b.at || a.frac - b.frac);
+}
+
+// ---------- Passages en temps réel (TripUpdates) ----------
+export const tripFeeds = (net) => (net?.realtime?.cors?.trip_updates === false ? [] : asList(net?.realtime?.trip_updates));
+export const hasLiveDepartures = (net) => tripFeeds(net).length > 0;
+
+// FeedMessage -> [{ tripId, routeId, directionId, updates: [{ stopId, seq, time, delay }] }]
+export function decodeTripUpdates(buf) {
+  const out = [];
+  fields(buf, ({ field, value }) => {
+    if (field !== 2) return; // FeedEntity
+    let tu = null;
+    fields(value, (f) => { if (f.field === 3) tu = f.value; });
+    if (!tu) return;
+    const t = { tripId: '', routeId: '', directionId: null, canceled: false, delay: null, updates: [] };
+    fields(tu, (f) => {
+      if (f.field === 1) fields(f.value, (d) => {
+        if (d.field === 1) t.tripId = str(d.value);
+        else if (d.field === 5) t.routeId = str(d.value);
+        else if (d.field === 6) t.directionId = d.value;
+        else if (d.field === 4 && d.value === 3) t.canceled = true; // CANCELED
+      });
+      else if (f.field === 5) t.delay = f.value;
+      else if (f.field === 2) {
+        const u = { stopId: '', seq: null, time: null, delay: null, skipped: false };
+        const event = (buf2) => {
+          let time = null;
+          let delay = null;
+          fields(buf2, (e) => { if (e.field === 1) delay = e.value; else if (e.field === 2) time = e.value; });
+          return { time, delay };
+        };
+        let arr = null;
+        let dep = null;
+        fields(f.value, (x) => {
+          if (x.field === 1) u.seq = x.value;
+          else if (x.field === 4) u.stopId = str(x.value);
+          else if (x.field === 2) arr = event(x.value);
+          else if (x.field === 3) dep = event(x.value);
+          else if (x.field === 5 && x.value === 1) u.skipped = true; // SKIPPED
+        });
+        const e = dep?.time || dep?.delay != null ? dep : arr;
+        if (e) { u.time = e.time; u.delay = e.delay; }
+        t.updates.push(u);
+      }
+    });
+    out.push(t);
+  });
+  return out;
+}
+
+const tuCache = new Map();
+async function fetchTrips(url) {
+  const hit = tuCache.get(url);
+  if (hit && Date.now() - hit.at < 20000) return hit.promise;
+  const promise = fetch(url, { cache: 'no-store' }).then(async (res) => {
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return decodeTripUpdates(new Uint8Array(await res.arrayBuffer()));
+  });
+  promise.catch(() => tuCache.delete(url));
+  tuCache.set(url, { at: Date.now(), promise });
+  return promise;
+}
+
+// Passages en direct à un arrêt : [{ routeId, rel, sched }] en minutes depuis minuit aujourd'hui
+// (sched = heure théorique quand le flux donne le retard, sinon null). null si aucun flux lisible.
+export async function liveDepartures(net, stopIds, now = new Date()) {
+  const feeds = tripFeeds(net);
+  if (!feeds.length) return null;
+  const results = await Promise.allSettled(feeds.map(fetchTrips));
+  const ok = results.filter((r) => r.status === 'fulfilled');
+  if (!ok.length) return null;
+  const ids = new Set(stopIds);
+  const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const out = [];
+  for (const t of ok.flatMap((r) => r.value)) {
+    if (!t.routeId || t.canceled) continue;
+    for (const u of t.updates) {
+      if (!ids.has(u.stopId) || u.skipped || !u.time) continue;
+      const rel = (u.time * 1000 - midnight) / 60000;
+      const delay = u.delay ?? t.delay;
+      out.push({ routeId: t.routeId, rel, sched: delay != null ? rel - delay / 60 : null });
+    }
+  }
+  return out;
 }
