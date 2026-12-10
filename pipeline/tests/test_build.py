@@ -145,3 +145,42 @@ class BuildTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ColorsFromTest(unittest.TestCase):
+    """Réseau sans couleurs dans son GTFS (cas LiA) : couleurs reprises d'un autre GTFS."""
+
+    DONOR = {
+        "agency.txt": "agency_id,agency_name,agency_url,agency_timezone\n"
+                      "L,BreizhGo (Bretagne),http://x,Europe/Paris\nZ,Liaison BreizhGoXX,http://z,Europe/Paris\n",
+        "routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type,route_color,route_text_color\n"
+                      "d2,L,02,Gare - Port,3,123abc,000000\nd10,L,10,Brest - Quimper,3,00ff00,\n"
+                      "z2,Z,2,Autre,3,ffffff,000000\n",
+    }
+
+    def test_donor_colors(self):
+        with tempfile.TemporaryDirectory() as td:
+            z = Path(td) / "donor.zip"
+            with zipfile.ZipFile(z, "w") as zf:
+                for name, content in self.DONOR.items():
+                    zf.writestr(name, content)
+            colors = build.donor_colors(build.Gtfs(z), ["breizhgo"])
+            # « breizhgo » en mot entier : l'agence « BreizhGoXX » n'est pas prise
+            self.assertEqual(colors, {"2": ("#123ABC", "#000000"), "10": ("#00FF00", "#FFFFFF")})
+
+            cfg = Path(td) / "sources.toml"
+            cfg.write_text(CONFIG.replace('agencies = ["breizhgo"]',
+                                          'agencies = ["breizhgo"]\n'
+                                          'colors_from = { source = "donor", agencies = ["breizhgo"] }')
+                           + '[sources.donor]\nurl = "https://example.invalid/donor.zip"\n', encoding="utf-8")
+            src = Path(td) / "agg.zip"
+            with zipfile.ZipFile(src, "w") as zf:
+                for name, content in FILES.items():
+                    zf.writestr(name, content)
+            out = Path(td) / "data"
+            self.assertEqual(build.main(["--config", str(cfg), "--out", str(out), "--only", "bzh",
+                                         "--gtfs", f"agg={src}", "--gtfs", f"donor={z}"]), 0)
+            routes = {r["id"]: r for r in json.loads((out / "bzh/routes.json").read_text("utf-8"))}
+            self.assertEqual(routes["R2"]["color"], "#123ABC")    # absente du GTFS : empruntée
+            self.assertEqual(routes["R2"]["text_color"], "#000000")
+            self.assertEqual(routes["R10"]["color"], "#FF0000")   # celle du GTFS du réseau prime
