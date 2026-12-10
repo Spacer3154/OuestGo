@@ -15,6 +15,7 @@ import argparse
 import csv
 import io
 import json
+import os
 import math
 import re
 import shutil
@@ -32,11 +33,13 @@ from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from timetable import write_timetable  # noqa: E402
+import realtime  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CONFIG = ROOT / "pipeline" / "sources.toml"
 DEFAULT_OUT = ROOT / "docs" / "data"
 FORMAT_VERSION = 1
+REPO = os.environ.get("GITHUB_REPOSITORY", "Spacer3154/WestGo")
 USER_AGENT = "WestGo-gtfs-pipeline/1.0"
 
 csv.field_size_limit(10_000_000)
@@ -507,6 +510,8 @@ def build_network(net: dict, src: SourceData, settings: dict, out_dir: Path, sou
         "counts": {"routes": len(routes_out), "stops": len(stops_out), "departures": n_deps},
     }
     log(f"  {nid}: {len(routes_out)} lignes, {len(stops_out)} arrêts, {n_deps} départs")
+    # identifiants GTFS d'origine, pour vérifier les flux temps réel (retirés avant publication)
+    entry["_ids"] = (set(routes), set(trips), set(gmap) | {k for k in published if not k.startswith("~")})
     return entry
 
 
@@ -532,6 +537,9 @@ def resolve_url(src: dict) -> str:
                         and (r.get("original_url") or r.get("url"))]
                 # on évite les GTFS-Flex (transport à la demande) quand un GTFS classique existe
                 gtfs.sort(key=lambda r: "flex" in ((r.get("title") or "") + (r.get("original_url") or "")).lower())
+                if src.get("resource_match"):  # ex. "EN_COURS" pour éviter la version « à venir »
+                    m = src["resource_match"].lower()
+                    gtfs.sort(key=lambda r: m not in ((r.get("title") or "") + (r.get("original_url") or "") + (r.get("url") or "")).lower())
                 if gtfs:
                     return gtfs[0].get("original_url") or gtfs[0].get("url")
             log(f"  pas de GTFS pour le jeu {slug} dans l'API")
@@ -613,6 +621,8 @@ def main(argv=None) -> int:
         by_source.setdefault(a["source"], {"nets": [], "aggs": []})["aggs"].append(a)
 
     entries: dict[str, dict] = {}
+    rt_config: dict[str, dict] = cfg.get("realtime", {})
+    rt_report: dict[str, list] = {}
     failures: list[str] = []
     attempted_sources: set[str] = set()
     used_ids = {n["id"] for n in direct}
@@ -632,9 +642,18 @@ def main(argv=None) -> int:
                 if src_name in local:
                     path = Path(local[src_name])
                 else:
-                    url = resolve_url(src_cfg)
                     path = Path(td) / f"{src_name}.zip"
-                    download(url, path)
+                    candidates = [resolve_url(src_cfg)]
+                    if src_cfg.get("url") and src_cfg["url"] not in candidates:
+                        candidates.append(src_cfg["url"])  # URL fixe en secours
+                    for i, url in enumerate(candidates):
+                        try:
+                            download(url, path)
+                            break
+                        except Exception as e:
+                            if i == len(candidates) - 1:
+                                raise
+                            log(f"  {e} : essai de l'URL de secours")
                 data = SourceData(Gtfs(path), src_cfg.get("bbox"))
             except Exception as e:
                 log(f"  ÉCHEC source {src_name}: {e}")
@@ -648,6 +667,8 @@ def main(argv=None) -> int:
                         n["id"] = f"{n['id']}-{slugify(n['region'])}"
                     used_ids.add(n["id"])
                     n["feed"] = src_name
+                    if agg.get("realtime"):
+                        n["realtime"] = dict(agg["realtime"])
                     if selected(n["id"], src_name):
                         nets.append(n)
 
@@ -657,6 +678,22 @@ def main(argv=None) -> int:
                 try:
                     entry = build_network(net, data, settings, args.out / nid, url)
                     entry["feed"] = src_name
+                    ids = entry.pop("_ids")
+                    rt_cfg = {**net.get("realtime", {}), **rt_config.get(nid, {})}
+                    relayed = bool(rt_cfg.get("alerts") or cfg.get("alerts", {}).get(nid, {}).get("url"))
+                    if rt_cfg:
+                        block, report = realtime.check_network(rt_cfg, *ids)
+                        if block:
+                            entry["realtime"] = block
+                        rt_report[nid] = report
+                        for r in report:
+                            state = r.get("error") or ("ids OK" if r.get("match") else
+                                                       "ids d'un autre GTFS : écarté" if r.get("match") is False
+                                                       else "flux vide, non vérifié")
+                            log(f"  temps réel {r['kind']}: {state}, CORS {r.get('cors')}")
+                    if relayed:  # relais JSON (alerts-relay.yml), lisible même sans CORS
+                        entry.setdefault("realtime", {})["alerts_json"] = (
+                            f"https://raw.githubusercontent.com/{REPO}/realtime/alerts/{nid}.json")
                     entries[nid] = entry
                 except Exception as e:  # un réseau en échec ne bloque pas les autres
                     failures.append(nid)
@@ -695,6 +732,16 @@ def main(argv=None) -> int:
         "systems": [{k: b.get(k, "") for k in ("id", "name", "city", "gbfs")}
                     for b in cfg.get("bikes", []) if b.get("enabled", True)],
     })
+
+    if rt_report:
+        prev_report = {}
+        rp = args.out / "realtime-report.json"
+        if rp.exists():
+            try:
+                prev_report = json.loads(rp.read_text("utf-8")).get("networks", {})
+            except ValueError:
+                pass
+        write_json(rp, {"generated_at": now, "networks": {**prev_report, **rt_report}})
 
     total = sum(f.stat().st_size for f in args.out.rglob("*.json"))
     log(f"{len(ordered)} réseaux publiés, {total / 1e6:.1f} Mo de JSON")
