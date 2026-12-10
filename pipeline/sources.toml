@@ -71,6 +71,77 @@ dataset = "horaires-des-bacs-de-loire-en-loire-atlantique-gtfs"
 [sources.setram]
 dataset = "gtfs-du-reseau-des-transports-bus-et-tramway-setram-circulant-sur-le-territoire-le-mans-metropole"
 
+# ---- réseaux pris en direct pour leur temps réel (identifiants identiques au GTFS-RT)
+
+[sources.star]
+resource_match = "EN_COURS"
+dataset = "versions-des-horaires-theoriques-des-lignes-de-bus-et-de-metro-du-reseau-star-dans-les-formats-gtfs-et-netex-ainsi-que-les-urls-dacces-au-gtfs-rt-1"
+url = "https://eu.ftp.opendatasoft.com/star/gtfs/GTFS_STAR_BUS_METRO_EN_COURS.zip"
+
+[sources.qub]
+dataset = "horaires-theoriques-et-du-reseau-de-transports-qub-transports-urbains-de-quimper-bretagne-occidentale"
+
+[sources.izilo]
+dataset = "horaires-theoriques-du-reseau-izilo-format-gtfs-de-lorient-agglomeration"
+
+[sources.mat]
+dataset = "reseau-urbain-mat"
+
+[sources.tbk]
+dataset = "tbk-offre-theorique-et-temps-reel-du-reseau-de-transports-du-pays-de-quimperle"
+
+[sources.surf]
+dataset = "reseau-urbain-surf"
+
+[sources.naolib]
+dataset = "reseau-de-transports-collectifs-naolib"
+
+[sources.irigo]
+dataset = "angers-loire-metropole-reseau-irigo-gtfs-gtfs-rt-siri"
+
+[sources.choletbus]
+dataset = "horaires-theoriques-reseau-choletbus"
+
+[sources.impulsyon]
+dataset = "reseau-de-transport-impulsyon-a-la-roche-sur-yon"
+
+[sources.astuce]
+dataset = "donnees-statiques-et-temps-reel-du-reseau-astuce-metropole-rouen-normandie"
+url = "https://api.mrn.cityway.fr/dataflow/offre-tc/download?provider=ASTUCE&dataFormat=gtfs&dataProfil=ASTUCE"
+
+[sources.lia]
+dataset = "reseau-de-transport-en-commun-lia-gtfs-siri"
+url = "https://opendata.transports-lia.fr/gtfs/GTFS.zip"
+
+[sources.cap_cotentin]
+dataset = "horaires-theoriques-et-en-temps-reel-des-bus-et-autocars-circulant-sur-le-reseau-cap-cotentin"
+
+[sources.tilt]
+dataset = "tilt-lannion-tregor-communaute"
+url = "https://www.korrigo.bzh/ftp/OPENDATA/TILT.gtfs.zip"
+
+[sources.ar_bus]
+dataset = "ar-bus-landerneau-daoulas-transport"
+url = "https://www.korrigo.bzh/ftp/OPENDATA/ARBUS.gtfs.zip"
+
+[sources.transurbain]
+dataset = "transurbain-evreux-portes-de-normandie"
+
+[sources.sngo]
+dataset = "sngo-vernon-les-andelys-seine-normandie-agglo"
+
+[sources.astrobus]
+dataset = "astrobus-lisieux-normandie"
+
+[sources.deep_mob]
+dataset = "deepmob-dieppe-maritime"
+
+[sources.neva]
+dataset = "neva-granville-terre-et-mer"
+
+[sources.vikibus]
+dataset = "vikibus-yvetot-normandie"
+
 [sources.sncf]         # France entière, réduit au Grand Ouest par bbox
 dataset = "horaires-sncf"
 url = "https://eu.ftp.opendatasoft.com/sncf/plandata/Export_OpenData_SNCF_GTFS_NewTripId.zip"
@@ -149,6 +220,153 @@ region = "pays-de-la-loire"
 source = "setram"
 
 [[networks]]
+id = "star"
+name = "STAR"
+city = "Rennes"
+region = "bretagne"
+source = "star"
+
+[[networks]]
+id = "qub"
+name = "QUB"
+city = "Quimper"
+region = "bretagne"
+source = "qub"
+
+[[networks]]
+id = "izilo"
+name = "Izilo"
+city = "Lorient"
+region = "bretagne"
+source = "izilo"
+
+[[networks]]
+id = "mat"
+name = "MAT"
+city = "Saint-Malo"
+region = "bretagne"
+source = "mat"
+
+[[networks]]
+id = "tbk"
+name = "TBK"
+city = "Quimperlé"
+region = "bretagne"
+source = "tbk"
+
+[[networks]]
+id = "surf"
+name = "SURF"
+city = "Fougères"
+region = "bretagne"
+source = "surf"
+
+[[networks]]
+id = "astuce"
+name = "Astuce"
+city = "Rouen"
+region = "normandie"
+source = "astuce"
+
+[[networks]]
+id = "lia"
+name = "LiA"
+city = "Le Havre"
+region = "normandie"
+source = "lia"
+
+[[networks]]
+id = "cap-cotentin"
+name = "Cap Cotentin"
+city = "Cherbourg-en-Cotentin"
+region = "normandie"
+source = "cap_cotentin"
+
+[[networks]]
+id = "naolib"
+name = "Naolib"
+city = "Nantes"
+region = "pays-de-la-loire"
+source = "naolib"
+
+[[networks]]
+id = "irigo"
+name = "Irigo"
+city = "Angers"
+region = "pays-de-la-loire"
+source = "irigo"
+
+[[networks]]
+id = "choletbus"
+name = "Choletbus"
+city = "Cholet"
+region = "pays-de-la-loire"
+source = "choletbus"
+
+[[networks]]
+id = "impulsyon"
+name = "Impulsyon"
+city = "La Roche-sur-Yon"
+region = "pays-de-la-loire"
+source = "impulsyon"
+
+[[networks]]
+id = "tilt"
+name = "TILT"
+city = "Lannion"
+region = "bretagne"
+source = "tilt"
+
+[[networks]]
+id = "ar-bus"
+name = "Ar Bus"
+city = "Landerneau"
+region = "bretagne"
+source = "ar_bus"
+
+[[networks]]
+id = "transurbain"
+name = "Transurbain"
+city = "Évreux"
+region = "normandie"
+source = "transurbain"
+
+[[networks]]
+id = "sngo"
+name = "SN'go!"
+city = "Vernon, Les Andelys"
+region = "normandie"
+source = "sngo"
+
+[[networks]]
+id = "astrobus"
+name = "Astrobus"
+city = "Lisieux"
+region = "normandie"
+source = "astrobus"
+
+[[networks]]
+id = "deep-mob"
+name = "Deep Mob"
+city = "Dieppe"
+region = "normandie"
+source = "deep_mob"
+
+[[networks]]
+id = "neva"
+name = "Néva"
+city = "Granville"
+region = "normandie"
+source = "neva"
+
+[[networks]]
+id = "vikibus"
+name = "Vikibus"
+city = "Yvetot"
+region = "normandie"
+source = "vikibus"
+
+[[networks]]
 id = "sncf"
 name = "SNCF"
 city = "TGV, Intercités, TER"
@@ -160,7 +378,7 @@ source = "sncf"
 [[aggregates]]
 source = "korrigo"
 region = "bretagne"
-exclude = ["bibus", "kicéo", "dinamo"]   # pris en direct ci-dessus (Glazgo absent de KorriGo)
+exclude = ["bibus", "kicéo", "dinamo", "star", "qub", "izilo", "mat ", "tbk", "surf", "tilt", "ar bus"]   # pris en direct (GTFS du réseau, mêmes identifiants que son temps réel)
 cities = { finist-air = "Brest – Ouessant", guingamp-paimpol-mobilite = "Guingamp, Paimpol", reseau-coralie = "Concarneau", ar-bus = "Landerneau" }
 
   [[aggregates.groups]]
@@ -178,6 +396,9 @@ cities = { finist-air = "Brest – Ouessant", guingamp-paimpol-mobilite = "Guing
 [[aggregates]]
 source = "atoumod"
 region = "normandie"
+exclude = ["astuce", "lia ", "cap cotentin", "transurbain", "sn'go! (", "astrobus", "deep mob", "néva", "vikibus"]   # pris en direct (temps réel du réseau)
+# Le GTFS-RT Atoumod (véhicules, prochains passages) cite les identifiants des GTFS de chaque
+# réseau, pas ceux de l'agrégat : vérifié le 10/12/2026, il ne correspond pas. Non utilisé.
 cities = { brittany-ferries = "Caen, Cherbourg ↔ Angleterre", transmanche-ferries = "Dieppe ↔ Newhaven", navette-pontorson-le-mont-st-michel = "Pontorson" }
 
   [[aggregates.groups]]
@@ -187,15 +408,15 @@ cities = { brittany-ferries = "Caen, Cherbourg ↔ Angleterre", transmanche-ferr
   match = ["nomad"]
 
   [[aggregates.groups]]
-  id = "sngo"
-  name = "SN'go!"
-  city = "Vernon, Les Andelys"
-  match = ["sn'go"]
+  id = "sngo-giverny"
+  name = "SN'go! Navette Giverny"
+  city = "Vernon – Giverny"
+  match = ["navette giverny"]
 
 [[aggregates]]
 source = "destineo"
 region = "pays-de-la-loire"
-exclude = ["sncf", "oleane"]                # SNCF à part ; Oléane pris en direct (plus complet)
+exclude = ["sncf", "oleane", "naolib", "irigo", "choletbus", "impulsyon"]   # pris en direct (plus complet / temps réel)
 cities = { naolib = "Nantes", irigo = "Angers", tul = "Laval", yceo = "Saint-Nazaire", impulsyon = "La Roche-sur-Yon", choletbus = "Cholet", reso = "Sablé-sur-Sarthe" }
 
   [[aggregates.groups]]
@@ -203,6 +424,125 @@ cities = { naolib = "Nantes", irigo = "Angers", tul = "Laval", yceo = "Saint-Naz
   name = "Aléop"
   city = "Pays de la Loire (cars, TER, Yeu)"
   match = ["aléop", "aleop"]
+
+# ---------------------------------------------------------------- temps réel (GTFS-RT)
+# [realtime.<id réseau>] alerts / vehicles / trip_updates : URL (ou liste d'URLs).
+# Chaque nuit, build.py vérifie que le flux répond, que ses identifiants correspondent au GTFS
+# publié (sinon il est écarté) et s'il autorise la lecture par un navigateur (CORS).
+# Rapport : docs/data/realtime-report.json
+
+[realtime.bibus]
+alerts = "https://proxy.transport.data.gouv.fr/resource/bibus-brest-gtfs-rt-alerts"
+vehicles = "https://proxy.transport.data.gouv.fr/resource/bibus-brest-gtfs-rt-vehicle-position"
+trip_updates = "https://proxy.transport.data.gouv.fr/resource/bibus-brest-gtfs-rt-trip-update"
+
+[realtime.star]
+alerts = "https://proxy.transport.data.gouv.fr/resource/star-rennes-integration-gtfs-rt-alerts"
+vehicles = "https://proxy.transport.data.gouv.fr/resource/star-rennes-integration-gtfs-rt-vehicle-position"
+trip_updates = "https://proxy.transport.data.gouv.fr/resource/star-rennes-integration-gtfs-rt-trip-update"
+
+[realtime.qub]
+alerts = "https://notify.ratpdev.com/api/networks/RD%20QUIMPER/alerts/gtfsrt"
+vehicles = "https://feed-qub-quimper.ratpdev.com/GTFS-RT_vehiclePosition/gtfs-rt.bin"
+trip_updates = "https://feed-qub-quimper.ratpdev.com/GTFS-RT_tripUpdate/gtfs-rt.bin"
+
+[realtime.izilo]
+alerts = "https://proxy.transport.data.gouv.fr/resource/ctrl-lorient-gtfs-rt-alerts"
+
+[realtime.kiceo]
+alerts = "https://proxy.transport.data.gouv.fr/resource/kiceo-vannes-gtfs-rt-service-alert"
+vehicles = "https://proxy.transport.data.gouv.fr/resource/kiceo-vannes-gtfs-rt-vehicle-position"
+trip_updates = "https://proxy.transport.data.gouv.fr/resource/kiceo-vannes-gtfs-rt-trip-update"
+
+[realtime.glazgo]
+alerts = "https://api.pysae.com/api/v4/groups/glazgo/gtfs-rt"
+vehicles = "https://api.pysae.com/api/v4/groups/glazgo/gtfs-rt"
+trip_updates = "https://api.pysae.com/api/v4/groups/glazgo/gtfs-rt"
+
+[realtime.mat]
+vehicles = "https://proxy.transport.data.gouv.fr/resource/mat-st-malo-gtfs-rt"
+trip_updates = "https://proxy.transport.data.gouv.fr/resource/mat-st-malo-gtfs-rt"
+
+[realtime.tbk]
+alerts = "https://proxy.transport.data.gouv.fr/resource/tbk-quimperle-communaute-gtfs-rt-alerts"
+trip_updates = "https://pysae.com/api/v2/groups/quimperle/gtfs-rt"
+
+[realtime.surf]
+vehicles = "https://proxy.transport.data.gouv.fr/resource/surf-fougeres-gtfs-rt-vehicle-position"
+trip_updates = "https://proxy.transport.data.gouv.fr/resource/surf-fougeres-gtfs-rt-trip-update"
+
+[realtime.tilt]
+trip_updates = "https://www.korrigo.bzh/ftp/OPENDATA/gtfsrt/TILT.GtfsRt.pb"
+
+[realtime.ar-bus]
+trip_updates = "https://www.korrigo.bzh/ftp/OPENDATA/gtfsrt/ARBUS.GtfsRt.pb"
+
+
+[realtime.astuce]
+alerts = "https://api.mrn.cityway.fr/dataflow/info-transport/download?provider=ASTUCE&dataFormat=gtfs-rt"
+vehicles = ["https://api.mrn.cityway.fr/dataflow/vehicle-tc-tr/download?provider=TCAR&dataFormat=gtfs-rt", "https://api.mrn.cityway.fr/dataflow/vehicule-tc-tr/download?provider=TNI&dataFormat=gtfs-rt"]
+trip_updates = ["https://api.mrn.cityway.fr/dataflow/horaire-tc-tr/download?provider=TCAR&dataFormat=gtfs-rt", "https://api.mrn.cityway.fr/dataflow/horaire-tc-tr/download?provider=TNI&dataFormat=gtfs-rt", "https://api.mrn.cityway.fr/dataflow/horaire-tc-tr/download?provider=TAE&dataFormat=gtfs-rt"]
+
+[realtime.lia]
+alerts = "https://opendata.transports-lia.fr/gtfs-rt/Alert.pb"
+vehicles = ["https://opendata.transports-lia.fr/gtfs-rt/VehiclePosition.pb"]
+trip_updates = ["https://opendata.transports-lia.fr/gtfs-rt/TripUpdate.pb"]
+
+[realtime.cap-cotentin]
+alerts = "https://capcotentin.api.instant-system.com/public/disruptions/gtfs-rt/alert.pb?apikey=e4aad070c3d9d533cf0fb062ec1a788f"
+vehicles = "https://app.pysae.com/api/v2/groups/transdev-cotentin/gtfs-rt"
+trip_updates = "https://app.pysae.com/api/v2/groups/transdev-cotentin/gtfs-rt"
+
+[realtime.transurbain]
+alerts = "https://proxy.transport.data.gouv.fr/resource/transurbain-evreux-gtfs-rt-service-alert"
+vehicles = "https://proxy.transport.data.gouv.fr/resource/transurbain-evreux-gtfs-rt-vehicle-position"
+trip_updates = "https://proxy.transport.data.gouv.fr/resource/transurbain-evreux-gtfs-rt-trip-update"
+
+[realtime.sngo]
+vehicles = "https://proxy.transport.data.gouv.fr/resource/sngo-vernon-gtfs-rt-vehicle-position"
+trip_updates = "https://proxy.transport.data.gouv.fr/resource/sngo-vernon-gtfs-rt-trip-update"
+
+[realtime.astrobus]
+vehicles = "https://proxy.transport.data.gouv.fr/resource/astrobus-lisieux-gtfs-rt-vehicle-position"
+trip_updates = "https://proxy.transport.data.gouv.fr/resource/astrobus-lisieux-gtfs-rt-trip-update"
+
+[realtime.deep-mob]
+vehicles = "https://proxy.transport.data.gouv.fr/resource/deepmob-dieppe-gtfs-rt-vehicle-position"
+trip_updates = "https://proxy.transport.data.gouv.fr/resource/deepmob-dieppe-gtfs-rt-trip-update"
+
+[realtime.neva]
+alerts = "https://proxy.transport.data.gouv.fr/resource/neva-granville-gtfs-rt-alerts"
+vehicles = "https://proxy.transport.data.gouv.fr/resource/neva-granville-gtfs-rt-vehicle-position"
+trip_updates = "https://proxy.transport.data.gouv.fr/resource/neva-granville-gtfs-rt-trip-update"
+
+[realtime.vikibus]
+alerts = "https://proxy.transport.data.gouv.fr/resource/vikibus-yvetot-gtfs-rt-service-alert"
+vehicles = "https://proxy.transport.data.gouv.fr/resource/vikibus-yvetot-gtfs-rt-vehicle-position"
+trip_updates = "https://proxy.transport.data.gouv.fr/resource/vikibus-yvetot-gtfs-rt-trip-update"
+
+[realtime.naolib]
+alerts = "https://proxy.transport.data.gouv.fr/resource/naolib-nantes-gtfs-rt-alerts"
+trip_updates = "https://proxy.transport.data.gouv.fr/resource/naolib-nantes-gtfs-rt-trip-update"
+
+[realtime.irigo]
+alerts = "https://notify.ratpdev.com/api/networks/RD%20ANGERS/alerts/gtfsrt"
+vehicles = "https://ara-api.enroute.mobi/irigo/gtfs/vehicle-positions"
+trip_updates = "https://ara-api.enroute.mobi/irigo/gtfs/trip-updates"
+
+[realtime.setram]
+alerts = "https://proxy.transport.data.gouv.fr/resource/setram-lemans-gtfs-rt-service-alert"
+vehicles = "https://proxy.transport.data.gouv.fr/resource/setram-lemans-gtfs-rt-vehicle-position"
+
+[realtime.choletbus]
+alerts = "https://app.mecatran.com/utw/ws/gtfsfeed/alerts/choletbus?apiKey=0b0f0b6035007b7f1243311973401c294e6a0143"
+trip_updates = "https://app.mecatran.com/utw/ws/gtfsfeed/realtime/choletbus?apiKey=0b0f0b6035007b7f1243311973401c294e6a0143"
+
+[realtime.impulsyon]
+alerts = "https://proxy.transport.data.gouv.fr/resource/la-roche-sur-yon-ct-gtfs-rt-alerts"
+
+# Flux d'alertes seuls (réseau sans autre temps réel exploitable) : relayés par alerts_relay.py
+[alerts.aleop]
+url = "https://proxy.transport.data.gouv.fr/resource/aleop-pdl-gtfs-rt-alerts"
 
 # ---------------------------------------------------------------- vélos en libre-service (GBFS)
 

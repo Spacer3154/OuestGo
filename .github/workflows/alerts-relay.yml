@@ -1,0 +1,48 @@
+name: Relais info trafic
+
+# Toutes les ~10 min : lit les flux GTFS-RT d'alertes (pipeline/sources.toml) et publie un JSON par
+# réseau sur la branche `realtime`, servie par raw.githubusercontent.com (CORS ouvert) :
+#   https://raw.githubusercontent.com/<dépôt>/realtime/alerts/<id>.json
+# La branche est réécrite à chaque passage (un seul commit) : l'historique ne grossit pas.
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: alerts-relay
+  cancel-in-progress: true
+
+jobs:
+  relay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Reprendre les fichiers précédents (secours si un flux est en panne)
+        run: |
+          mkdir -p /tmp/out
+          git fetch --depth=1 origin realtime 2>/dev/null && git --work-tree=/tmp/out checkout FETCH_HEAD -- . || true
+
+      - name: Lire les flux d'alertes
+        run: python pipeline/alerts_relay.py /tmp/out
+
+      - name: Publier sur la branche realtime
+        run: |
+          cd /tmp/out
+          rm -rf .git
+          git init -q -b realtime
+          git config user.name "westgo-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Info trafic $(date -u +%Y-%m-%dT%H:%MZ)"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" realtime
