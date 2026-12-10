@@ -16,14 +16,20 @@ import unicodedata
 # Une alerte ferme-t-elle des arrêts ? (même règle que docs/js/alerts.js)
 CLOSED_TEXT = re.compile(
     r"non[ -]desservi|n(?:e |')(?:sera|seront|est|sont) (?:plus |pas )?desservi"
-    r"|arr[êe]ts? (?:supprim|ferm|report|d[ée]plac)|fermeture de l'arr[êe]t", re.I)
+    r"|arr[êe]ts? (?:supprim|ferm|report|d[ée]plac)|fermeture de l'arr[êe]t|suppression d(?:e l'|es )arr[êe]t"
+    r"|(?:est|sont|sera|seront) (?:supprim|ferm|d[ée]plac|report[ée]s?(?!\s+(?:de\s+)?\d+\s*m))", re.I)
 CLOSING_EFFECTS = {"NO_SERVICE", "STOP_MOVED"}
 TEXT_EFFECTS = {"DETOUR", "MODIFIED_SERVICE", "REDUCED_SERVICE", None}
 
 _VERB = (r"(?:ne\s+(?:sont|sera|seront|est)\s+(?:plus\s+|pas\s+)?desservi|n['’](?:est|sera)\s+(?:plus\s+|pas\s+)?desservi"
-         r"|non[ -]desservis?|(?:sont|est|seront|sera)\s+(?:supprim|ferm|d[ée]plac))")
+         r"|non[ -]desservis?|(?:sont|est|seront|sera)\s+(?:supprim|ferm|d[ée]plac|report[ée]s?(?!\s+(?:de\s+)?\d+\s*m)))")
 # « Arrêts non desservis : A, B et C » / « Arrêt non desservi : A »
-LABEL_RE = re.compile(r"arr[êe]ts?\s+(?:non|pas)[ -]desservis?\s*(?:[:\-–]\s*)(.+)", re.I)
+LABEL_RE = re.compile(r"arr[êe]ts?\s+(?:non|pas)[ -]desservis?\s*(?:[:\-–]\s*|\s(?=\S))(.+)", re.I)
+# « Arrêts non desservis de A à B » (plage après l'intitulé)
+LABEL_RANGE_RE = re.compile(r"arr[êe]ts?\s+(?:non|pas)[ -]desservis?\s*:?\s*(?:de|du|depuis|entre)\s+(.+?)\s+(?:à|au|et|jusqu['’]à)\s+(.+)", re.I)
+_SHIFT = re.compile(r"\d+\s*(?:m\b|m[èe]tres?)", re.I)
+# fin d'une liste de noms : début de la phrase suivante (sans point dans certains flux)
+_STOP_WORDS = re.compile(r"\s(?:Arr[êe]ts?|Arêt|Merci|Report|Se reporter|D[ée]viation|Motif|Direction|Sens)\b.*$")
 # « Arrêts de A à B non desservis » / « Arrêts entre A et B ne sont pas desservis »
 RANGE_RE = re.compile(r"arr[êe]ts?\s+(?:de|du|depuis|entre)\s+(?:l['’]arr[êe]t\s+)?(.+?)\s+(?:à|a|au|et|jusqu['’]à)\s+"
                       r"(?:l['’]arr[êe]t\s+)?(.+?)\s+" + _VERB, re.I)
@@ -81,7 +87,8 @@ def _clean(n: str) -> str:
 
 def _names(chunk: str) -> list[str]:
     # coupe une liste « A, B et C », sans couper à l'intérieur de guillemets
-    chunk = re.split(r"\.\s|\s[|▶➡→⚠]", chunk)[0]
+    chunk = re.split(r"\.\s|\.$|\s[|▶➡→⚠]", chunk)[0]
+    chunk = _STOP_WORDS.sub("", chunk)
     return [n for n in (_clean(x) for x in _SPLIT.split(chunk)) if len(n) > 1]
 
 
@@ -92,6 +99,12 @@ def parse(text: str) -> tuple[list[str], list[tuple[str, str]]]:
         line = line.strip(" \t⛔❌🚫⚠️▶️•-*")
         if not line:
             continue
+        m = LABEL_RANGE_RE.search(line)
+        if m:
+            a, b = _clean(_STOP_WORDS.sub("", m.group(1))), _clean(_STOP_WORDS.sub("", m.group(2)))
+            if a and b:
+                ranges.append((a, b))
+                continue
         m = LABEL_RE.search(line)
         if m:
             names += _names(m.group(1))
@@ -103,11 +116,19 @@ def parse(text: str) -> tuple[list[str], list[tuple[str, str]]]:
                 ranges.append((a, b))
                 continue
         for m in VERB_RE.finditer(line):
+            # « reporté 100 mètres avant » : arrêt simplement décalé, toujours desservi
+            if re.search(r"report|d[ée]plac", m.group(0), re.I) and _SHIFT.search(text or ""):
+                continue
             names += _names(m.group(1))
     return list(dict.fromkeys(names)), list(dict.fromkeys(ranges))
 
 
+_BACK_TO_NORMAL = re.compile(r"reprise (?:du parcours|de la desserte) normal|fin de (?:la )?d[ée]viation|retour (?:à la normale|au parcours)", re.I)
+
+
 def closes(a: dict) -> bool:
+    if _BACK_TO_NORMAL.search(a.get("title") or ""):
+        return False
     eff = a.get("effect")
     if eff in CLOSING_EFFECTS:
         return True
