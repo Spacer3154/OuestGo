@@ -1,0 +1,41 @@
+name: tmp okina diag
+on: { push: { branches: [feat/okina-fix] }, workflow_dispatch: {} }
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: diag
+        run: |
+          EP="https://api.okina.fr/gateway/cae/realtime/anshar/ws/services"
+          call() {
+            TS=$(date -u +%Y-%m-%dT%H:%M:%S%z); TS="${TS%??}:${TS: -2}"
+            MID="wg-$RANDOM"
+            cat > req.xml <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <S:Envelope xmlns:S="http://schemas.xmlsoap.org/soap/envelope/"><S:Body>
+           <sw:$1 xmlns:sw="http://wsdl.siri.org.uk" xmlns:siri="http://www.siri.org.uk/siri">
+            <ServiceRequestInfo>
+             <siri:RequestTimestamp>$TS</siri:RequestTimestamp>
+             <siri:RequestorRef>$2</siri:RequestorRef>
+             <siri:MessageIdentifier>$MID</siri:MessageIdentifier>
+            </ServiceRequestInfo>
+            <Request version="2.0">
+             <siri:RequestTimestamp>$TS</siri:RequestTimestamp>
+             <siri:MessageIdentifier>$MID</siri:MessageIdentifier>
+            </Request>
+            <RequestExtension/>
+           </sw:$1>
+          </S:Body></S:Envelope>
+          EOF
+            sed -i 's/^          //' req.xml
+            echo "===== $1 (ref=$2) ====="
+            curl -s -m 35 -X POST "$EP" -H "Content-Type: text/xml" --data @req.xml -o resp.xml -w "HTTP %{http_code}  bytes=%{size_download}\n"
+            echo "PtSituation=$(grep -c PtSituationElement resp.xml) GeneralMessage=$(grep -c GeneralMessage resp.xml) InfoMessage=$(grep -c InfoMessage resp.xml)"
+            # show any situation/message content snippet
+            grep -oiE "Caponi|ligne 2|Venoix|Travaux|Pickford" resp.xml | sort -u | head
+            head -c 1800 resp.xml; echo; echo "---"
+          }
+          call GetSituationExchange opendata
+          sleep 20
+          call GetGeneralMessage opendata
+          echo "=== DONE ==="
