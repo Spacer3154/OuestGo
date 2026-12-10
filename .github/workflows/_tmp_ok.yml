@@ -6,33 +6,25 @@ jobs:
     steps:
       - name: diag
         run: |
-          echo "waiting out the 10-min rate window..."; sleep 680
+          echo "waiting out rate window..."; sleep 400
           EP="https://api.okina.fr/gateway/cae/realtime/anshar/ws/services"
-          call() {
-            TS=$(date -u +%Y-%m-%dT%H:%M:%S%z); TS="${TS%??}:${TS: -2}"
-            MID="wg-$RANDOM"
-            cat > req.xml <<EOF
+          TS=$(date -u +%Y-%m-%dT%H:%M:%S%z); TS="${TS%??}:${TS: -2}"; MID="wg-$RANDOM"
+          cat > req.xml <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
           <S:Envelope xmlns:S="http://schemas.xmlsoap.org/soap/envelope/"><S:Body>
-           <sw:$1 xmlns:sw="http://wsdl.siri.org.uk" xmlns:siri="http://www.siri.org.uk/siri">
-            <ServiceRequestInfo>
+           <sw:GetLinesDiscovery xmlns:sw="http://wsdl.siri.org.uk" xmlns:siri="http://www.siri.org.uk/siri">
+            <Request version="2.0">
              <siri:RequestTimestamp>$TS</siri:RequestTimestamp>
              <siri:RequestorRef>opendata</siri:RequestorRef>
              <siri:MessageIdentifier>$MID</siri:MessageIdentifier>
-            </ServiceRequestInfo>
-            <Request version="2.0">
-             <siri:RequestTimestamp>$TS</siri:RequestTimestamp>
-             <siri:MessageIdentifier>$MID</siri:MessageIdentifier>
             </Request>
             <RequestExtension/>
-           </sw:$1>
+           </sw:GetLinesDiscovery>
           </S:Body></S:Envelope>
           EOF
-            sed -i 's/^          //' req.xml
-            echo "===== $1 ====="
-            curl -s -m 35 -X POST "$EP" -H "Content-Type: text/xml" --data @req.xml -o resp.xml -w "HTTP %{http_code} bytes=%{size_download}\n"
-            echo "hits: $(grep -oiE 'Caponi|Venoix|Travaux|Pickford|ligne 2|GeneralMessage|InfoMessage|PtSituationElement' resp.xml | sort | uniq -c | tr '\n' ' ')"
-            head -c 3500 resp.xml; echo; echo "---END---"
-          }
-          call GetGeneralMessage
-          echo "=== DONE ==="
+          sed -i 's/^          //' req.xml
+          echo "===== GetLinesDiscovery ====="
+          curl -s -m 35 -X POST "$EP" -H "Content-Type: text/xml" --data @req.xml -o resp.xml -w "HTTP %{http_code} bytes=%{size_download}\n"
+          echo "AnnotatedLineRef=$(grep -c AnnotatedLineRef resp.xml)  LineRef=$(grep -c LineRef resp.xml)"
+          echo "lignes 2 ? $(grep -oiE '<siri:LineName>[^<]*|Caen' resp.xml | head -5)"
+          head -c 1500 resp.xml; echo; echo "===== DONE ====="
