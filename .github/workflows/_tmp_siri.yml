@@ -1,40 +1,23 @@
-name: tmp twisto siri
+name: tmp twisto siri integration
 on: { push: { branches: [feat/twisto-siri] }, workflow_dispatch: {} }
 jobs:
   probe:
     runs-on: ubuntu-latest
     steps:
-      - name: siri
+      - uses: actions/checkout@v4
+      - name: run relay (siri.twisto only)
         run: |
-          TS=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-          EP="https://api.okina.fr/gateway/cae/realtime/anshar/ws/services"
-          sx() {
-          cat > req.xml <<EOF
-          <?xml version="1.0" encoding="UTF-8"?>
-          <S:Envelope xmlns:S="http://schemas.xmlsoap.org/soap/envelope/">
-           <S:Body>
-            <sw:$1 xmlns:sw="http://wsdl.siri.org.uk" xmlns:siri="http://www.siri.org.uk/siri">
-             <ServiceRequestInfo>
-              <siri:RequestTimestamp>$TS</siri:RequestTimestamp>
-              <siri:RequestorRef>opendata</siri:RequestorRef>
-              <siri:MessageIdentifier>westgo-1</siri:MessageIdentifier>
-             </ServiceRequestInfo>
-             <Request version="2.0">
-              <siri:RequestTimestamp>$TS</siri:RequestTimestamp>
-              <siri:MessageIdentifier>westgo-1</siri:MessageIdentifier>
-             </Request>
-             <RequestExtension/>
-            </sw:$1>
-           </S:Body>
-          </S:Envelope>
-          EOF
-          sed -i 's/^          //' req.xml
-          echo "===== $1 ====="
-          curl -s -m 35 -X POST "$EP" -H "Content-Type: text/xml" --data @req.xml -o resp.xml -w "HTTP %{http_code}\n"
-          wc -c resp.xml
-          echo "-- situations=$(grep -c PtSituationElement resp.xml) linesDisc=$(grep -c AnnotatedLineRef resp.xml) --"
-          head -c 1200 resp.xml; echo
-          }
-          sx GetSituationExchange
-          sx GetLinesDiscovery
-          echo "=== DONE ==="
+          python3 - <<'PY'
+          import tomllib, pathlib
+          cfg = tomllib.loads(pathlib.Path("pipeline/sources.toml").read_text("utf-8"))
+          trimmed = {"siri": {"twisto": cfg["siri"]["twisto"]}}
+          # écrire un toml minimal
+          t = cfg["siri"]["twisto"]
+          pathlib.Path("/tmp/trim.toml").write_text(
+            '[siri.twisto]\nurl="%s"\nrequestor_ref="%s"\n' % (t["url"], t.get("requestor_ref","opendata")))
+          print(open("/tmp/trim.toml").read())
+          PY
+          python3 pipeline/alerts_relay.py /tmp/out --config /tmp/trim.toml; echo "exit=$?"
+          echo "===== index.json ====="; cat /tmp/out/alerts/index.json; echo
+          echo "===== twisto.json ====="; cat /tmp/out/alerts/twisto.json 2>/dev/null || echo "(pas de fichier twisto.json)"
+          echo; echo "=== DONE ==="

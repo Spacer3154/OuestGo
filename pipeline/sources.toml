@@ -544,6 +544,12 @@ alerts = "https://proxy.transport.data.gouv.fr/resource/la-roche-sur-yon-ct-gtfs
 [alerts.aleop]
 url = "https://proxy.transport.data.gouv.fr/resource/aleop-pdl-gtfs-rt-alerts"
 
+# Flux SIRI SituationExchange en open data (pas de GTFS-RT ServiceAlerts pour ces réseaux).
+# Accès ouvert avec RequestorRef "opendata", aucune clé privée. Limite Okina : ~1 req/10 min.
+[siri.twisto]
+url = "https://api.okina.fr/gateway/cae/realtime/anshar/ws/services"
+requestor_ref = "opendata"
+
 # ---------------------------------------------------------------- vélos en libre-service (GBFS)
 
 [[bikes]]

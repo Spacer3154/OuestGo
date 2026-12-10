@@ -76,5 +76,55 @@ class RealtimeTest(unittest.TestCase):
         self.assertEqual(realtime.parse_ids(feed())["entities"], 0)
 
 
+class SiriTest(unittest.TestCase):
+    SX = """<?xml version="1.0" encoding="UTF-8"?>
+<Siri xmlns="http://www.siri.org.uk/siri" version="2.0"><ServiceDelivery>
+ <SituationExchangeDelivery><Situations>
+  <PtSituationElement>
+   <SituationNumber>SX:1</SituationNumber>
+   <Progress>open</Progress>
+   <ValidityPeriod><StartTime>2026-12-10T08:00:00+01:00</StartTime>
+     <EndTime>2026-12-11T20:00:00+01:00</EndTime></ValidityPeriod>
+   <MiscellaneousReason>roadworks</MiscellaneousReason>
+   <Summary xml:lang="EN">Diversion</Summary>
+   <Summary xml:lang="FR">Déviation ligne 2</Summary>
+   <Description xml:lang="FR">Travaux rue de Caen.</Description>
+   <Consequences><Consequence><Condition>diverted</Condition></Consequence></Consequences>
+   <Affects>
+    <Networks><AffectedNetwork>
+     <AffectedLine><LineRef>T2</LineRef>
+      <StopPoints><AffectedStopPoint><StopPointRef>ARRET1</StopPointRef></AffectedStopPoint></StopPoints>
+     </AffectedLine>
+    </AffectedNetwork></Networks>
+    <StopPoints><AffectedStopPoint><StopPointRef>ARRET9</StopPointRef></AffectedStopPoint></StopPoints>
+   </Affects>
+  </PtSituationElement>
+  <PtSituationElement><SituationNumber>SX:2</SituationNumber><Progress>closed</Progress></PtSituationElement>
+ </Situations></SituationExchangeDelivery>
+</ServiceDelivery></Siri>"""
+
+    def test_parse(self):
+        al = alerts_relay.parse_siri_sx(self.SX.encode())
+        self.assertEqual(len(al), 1)  # la situation « closed » est écartée
+        a = al[0]
+        self.assertEqual(a["id"], "SX:1")
+        self.assertEqual(a["title"], "Déviation ligne 2")  # FR préféré
+        self.assertEqual(a["text"], "Travaux rue de Caen.")
+        self.assertEqual((a["cause"], a["effect"]), ("CONSTRUCTION", "DETOUR"))
+        self.assertEqual(a["routes"], ["T2"])
+        self.assertEqual(a["stops"], ["ARRET1", "ARRET9"])
+        self.assertEqual(a["entities"],
+                         [{"route": "T2", "stop": "ARRET1"}, {"route": None, "stop": "ARRET9"}])
+        self.assertTrue(a["start"] and a["end"] and a["start"] < a["end"])
+
+    def test_iso_unix(self):
+        self.assertEqual(alerts_relay._iso_unix("2026-01-01T00:00:00Z"), 1767225600)
+        self.assertIsNone(alerts_relay._iso_unix(""))
+
+    def test_empty_delivery(self):
+        empty = b'<Siri xmlns="http://www.siri.org.uk/siri"><Situations/></Siri>'
+        self.assertEqual(alerts_relay.parse_siri_sx(empty), [])
+
+
 if __name__ == "__main__":
     unittest.main()

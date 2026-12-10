@@ -2,8 +2,8 @@
 """Relais d'info trafic : GTFS-RT ServiceAlerts -> JSON statique, lisible par l'app sans CORS.
 
 Lancé toutes les ~10 minutes par .github/workflows/alerts-relay.yml. Pour chaque réseau qui a un
-flux d'alertes dans pipeline/sources.toml ([realtime.<id>].alerts, ou [alerts.<id>] pour les flux
-d'alertes seuls), écrit <sortie>/alerts/<id>.json :
+flux d'alertes dans pipeline/sources.toml ([realtime.<id>].alerts ou [alerts.<id>] pour le GTFS-RT,
+[siri.<id>] pour un flux SIRI SituationExchange en open data), écrit <sortie>/alerts/<id>.json :
 
     {"generated_at": 1765350000, "source": "https://…", "alerts": [
        {"id", "routes": [route_id], "stops": [stop_id], "title", "text", "url",
@@ -18,11 +18,15 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 import time
 import tomllib
 import urllib.request
+import uuid
+import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -163,6 +167,192 @@ def fetch(url: str) -> bytes:
         return r.read(20_000_000)
 
 
+# --- SIRI SituationExchange (XML/SOAP) : flux officiel open data (ex. Twisto via Okina) ----------
+# Les réseaux Okina/Anshar ne publient pas de GTFS-RT ServiceAlerts ; leur info trafic passe par SIRI
+# SituationExchange, en open data avec RequestorRef "opendata" (aucune clé privée). Limite côté Okina :
+# ~1 requête / 10 min, ce qui correspond au rythme du relais (une requête par passage).
+
+# Motifs SIRI -> causes GTFS-RT (pour rester homogène avec les flux GTFS-RT).
+SIRI_CAUSE = {
+    "accident": "ACCIDENT", "collision": "ACCIDENT", "incident": "ACCIDENT",
+    "strike": "STRIKE", "industrialaction": "STRIKE",
+    "demonstration": "DEMONSTRATION", "procession": "DEMONSTRATION",
+    "roadworks": "CONSTRUCTION", "constructionwork": "CONSTRUCTION", "roadclosed": "CONSTRUCTION",
+    "maintenancework": "MAINTENANCE", "repairwork": "MAINTENANCE",
+    "fog": "WEATHER", "ice": "WEATHER", "snow": "WEATHER", "heavysnowfall": "WEATHER",
+    "flooding": "WEATHER", "heavyrain": "WEATHER", "highwinds": "WEATHER", "frost": "WEATHER",
+    "securityalert": "POLICE_ACTIVITY", "technicalproblem": "TECHNICAL_PROBLEM",
+    "breakdown": "TECHNICAL_PROBLEM", "signalfailure": "TECHNICAL_PROBLEM",
+}
+# Conséquences SIRI (Condition) -> effets GTFS-RT.
+SIRI_EFFECT = {
+    "noservice": "NO_SERVICE", "cancelled": "NO_SERVICE", "cancellation": "NO_SERVICE",
+    "disrupted": "REDUCED_SERVICE", "intermittentservice": "REDUCED_SERVICE",
+    "shortformservice": "REDUCED_SERVICE", "reducedservice": "REDUCED_SERVICE",
+    "delays": "SIGNIFICANT_DELAYS", "delayed": "SIGNIFICANT_DELAYS",
+    "diverted": "DETOUR", "routediversion": "DETOUR", "additionalservice": "ADDITIONAL_SERVICE",
+    "altered": "MODIFIED_SERVICE", "normalservice": "NO_EFFECT",
+}
+_XML_LANG = "{http://www.w3.org/XML/1998/namespace}lang"
+
+
+def _iso_unix(s: str | None) -> int | None:
+    """Horodatage ISO-8601 (avec 'Z', décalage, ou fractions) -> secondes Unix."""
+    if not s:
+        return None
+    m = re.match(r"\s*(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d+)?\s*(Z|[+-]\d{2}:?\d{2})?", s)
+    if not m:
+        return None
+    base, tz = m.group(1), m.group(2)
+    if not tz or tz == "Z":
+        iso = base + "+00:00"
+    else:
+        iso = base + (tz if ":" in tz else tz[:3] + ":" + tz[3:])
+    try:
+        return int(datetime.fromisoformat(iso).timestamp())
+    except ValueError:
+        return None
+
+
+def _ln(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1]
+
+
+def _descend(el, name: str) -> list:
+    return [e for e in el.iter() if _ln(e.tag) == name]
+
+
+def _first_text(el, name: str) -> str | None:
+    for e in el.iter():
+        if _ln(e.tag) == name and e.text and e.text.strip():
+            return e.text.strip()
+    return None
+
+
+def _lang_text(el, name: str) -> str:
+    """Texte <name>, en préférant la version française (attribut xml:lang)."""
+    other = ""
+    for e in el.iter():
+        if _ln(e.tag) != name:
+            continue
+        t = (e.text or "").strip()
+        if not t:
+            continue
+        if (e.get(_XML_LANG) or "").lower().startswith("fr"):
+            return t
+        other = other or t
+    return other
+
+
+def fetch_siri_sx(url: str, requestor_ref: str) -> bytes:
+    ts = datetime.now().astimezone().isoformat(timespec="seconds")
+    mid = "westgo-" + uuid.uuid4().hex[:8]
+    body = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<S:Envelope xmlns:S="http://schemas.xmlsoap.org/soap/envelope/"><S:Body>'
+        '<sw:GetSituationExchange xmlns:sw="http://wsdl.siri.org.uk"'
+        ' xmlns:siri="http://www.siri.org.uk/siri">'
+        f"<ServiceRequestInfo><siri:RequestTimestamp>{ts}</siri:RequestTimestamp>"
+        f"<siri:RequestorRef>{requestor_ref}</siri:RequestorRef>"
+        f"<siri:MessageIdentifier>{mid}</siri:MessageIdentifier></ServiceRequestInfo>"
+        f'<Request version="2.0"><siri:RequestTimestamp>{ts}</siri:RequestTimestamp>'
+        f"<siri:MessageIdentifier>{mid}</siri:MessageIdentifier></Request>"
+        "<RequestExtension/></sw:GetSituationExchange></S:Body></S:Envelope>"
+    ).encode("utf-8")
+    req = urllib.request.Request(url, data=body, method="POST",
+                                 headers={"User-Agent": USER_AGENT,
+                                          "Content-Type": "text/xml; charset=utf-8"})
+    with urllib.request.urlopen(req, timeout=35) as r:
+        return r.read(20_000_000)
+
+
+def parse_siri_sx(xml_bytes: bytes) -> list[dict]:
+    """SIRI SituationExchange -> mêmes alertes que le GTFS-RT (id, routes, stops, entities, …)."""
+    try:
+        root = ET.fromstring(xml_bytes)
+    except ET.ParseError:
+        return []
+    out = []
+    for pse in _descend(root, "PtSituationElement"):
+        if (_first_text(pse, "Progress") or "").casefold() == "closed":
+            continue
+        sid = _first_text(pse, "SituationNumber")
+        if not sid:
+            continue
+        starts, ends, open_ended = [], [], False
+        for vp in _descend(pse, "ValidityPeriod"):
+            s = _iso_unix(_first_text(vp, "StartTime"))
+            e = _iso_unix(_first_text(vp, "EndTime"))
+            if s is not None:
+                starts.append(s)
+            if e is None:
+                open_ended = True
+            else:
+                ends.append(e)
+        cause = None
+        for rn in ("MiscellaneousReason", "PersonnelReason", "EquipmentReason", "EnvironmentReason"):
+            t = _first_text(pse, rn)
+            if t:
+                cause = SIRI_CAUSE.get(t.casefold())
+                break
+        effect = None
+        for cond in _descend(pse, "Condition"):
+            if cond.text and (eff := SIRI_EFFECT.get(cond.text.strip().casefold())):
+                effect = eff
+                break
+        routes, stops, entities = [], [], []
+        affects = next(iter(_descend(pse, "Affects")), None)
+        under_line = set()
+        if affects is not None:
+            for al in _descend(affects, "AffectedLine"):
+                lr = _first_text(al, "LineRef")
+                if lr and lr not in routes:
+                    routes.append(lr)
+                sps = _descend(al, "AffectedStopPoint")
+                paired = False
+                for sp in sps:
+                    under_line.add(id(sp))
+                    s_ = _first_text(sp, "StopPointRef")
+                    if not s_:
+                        continue
+                    paired = True
+                    if s_ not in stops:
+                        stops.append(s_)
+                    pair = {"route": lr, "stop": s_}
+                    if pair not in entities:
+                        entities.append(pair)
+                if lr and not paired:
+                    pair = {"route": lr, "stop": None}
+                    if pair not in entities:
+                        entities.append(pair)
+            for sp in _descend(affects, "AffectedStopPoint"):
+                if id(sp) in under_line:
+                    continue
+                s_ = _first_text(sp, "StopPointRef")
+                if not s_:
+                    continue
+                if s_ not in stops:
+                    stops.append(s_)
+                pair = {"route": None, "stop": s_}
+                if pair not in entities:
+                    entities.append(pair)
+        out.append({
+            "id": sid, "routes": routes, "stops": stops, "entities": entities,
+            "title": _lang_text(pse, "Summary"),
+            "text": _lang_text(pse, "Description") or _lang_text(pse, "Detail"),
+            "url": _first_text(pse, "Uri") or "",
+            "start": min(starts) if starts else None,
+            "end": None if open_ended or not ends else max(ends),
+            "cause": cause, "effect": effect,
+        })
+    return out
+
+
+def siri_sources(cfg: dict) -> dict[str, tuple[str, str]]:
+    return {nid: (b["url"], b.get("requestor_ref", "opendata"))
+            for nid, b in cfg.get("siri", {}).items() if b.get("url")}
+
+
 def other_feeds(cfg: dict) -> dict[str, list[str]]:
     """Flux non-alertes d'un réseau (véhicules, prochains passages, modifications de courses) :
     on y cherche les arrêts provisoires."""
@@ -194,10 +384,19 @@ def main(argv=None) -> int:
     now = int(time.time())
 
     extra = other_feeds(cfg)
+    siris = siri_sources(cfg)
+    jobs = [("rt", nid, url) for nid, url in feeds.items()]
+    jobs += [("siri", nid, spec) for nid, spec in siris.items() if nid not in feeds]
 
-    def work(item):
-        nid, url = item
+    def work(job):
+        kind, nid, spec = job
         try:
+            if kind == "siri":
+                url, ref = spec
+                alerts = parse_siri_sx(fetch_siri_sx(url, ref))
+                alerts = [a for a in alerts if not a["end"] or a["end"] >= now]
+                return nid, url, (alerts, []), None
+            url = spec
             raw = fetch(url)
             alerts = parse_alerts(raw)
             # alertes terminées : inutile de les publier
@@ -215,11 +414,11 @@ def main(argv=None) -> int:
                     temp_out.append(t)
             return nid, url, (alerts, temp_out), None
         except Exception as e:
-            return nid, url, None, str(e)[:200]
+            return nid, url if kind == "rt" else spec[0], None, str(e)[:200]
 
     index = {}
     with ThreadPoolExecutor(8) as pool:
-        for nid, url, res, err in pool.map(work, sorted(feeds.items())):
+        for nid, url, res, err in pool.map(work, sorted(jobs, key=lambda j: j[1])):
             path = outdir / f"{nid}.json"
             if err:
                 print(f"{nid}: ÉCHEC {err}", file=sys.stderr)
