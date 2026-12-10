@@ -15,7 +15,7 @@ import { checkForUpdate } from './update.js';
 import { loadAlerts, alertsForRoute, hasAlertsSource } from './alerts.js';
 import { h, icon, badge, badges, waitLabel, isMajorType, isTramType } from './ui.js';
 
-const VERSION = '0.2.3';
+const VERSION = '0.2.4';
 
 // replaceChildren/append affichent « null » pour un enfant absent : on ignore null, undefined et false.
 for (const proto of [Element.prototype, DocumentFragment.prototype]) {

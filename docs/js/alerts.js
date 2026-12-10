@@ -8,7 +8,9 @@ import { loadFile } from './data.js';
 const TTL = 2 * 60 * 1000; // on relit au plus toutes les 2 minutes
 const cache = new Map(); // network id -> { at, promise }
 
-export const hasAlertsSource = (net) => !!(net?.files?.alerts || net?.realtime?.alerts);
+// Un flux sans en-tête CORS (realtime.cors.alerts === false) n'est pas lisible depuis l'app.
+const directAlerts = (net) => (net?.realtime?.alerts && net.realtime.cors?.alerts !== false ? net.realtime.alerts : null);
+export const hasAlertsSource = (net) => !!(net?.files?.alerts || directAlerts(net));
 
 export function loadAlerts(net) {
   if (!hasAlertsSource(net)) return Promise.resolve(null);
@@ -20,10 +22,10 @@ export function loadAlerts(net) {
         const data = await loadFile(`${net.files.alerts}?t=${Math.floor(Date.now() / TTL)}`);
         return normalizeList(data?.alerts || []);
       } catch {
-        if (!net.realtime?.alerts) throw new Error('indisponible');
+        if (!directAlerts(net)) throw new Error('indisponible');
       }
     }
-    const res = await fetch(net.realtime.alerts, { cache: 'no-store' });
+    const res = await fetch(directAlerts(net), { cache: 'no-store' });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return normalizeList(decodeAlerts(new Uint8Array(await res.arrayBuffer())));
   })();
