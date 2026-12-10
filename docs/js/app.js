@@ -748,10 +748,27 @@ async function renderAlerts(box, net, alertsP) {
   );
 }
 
-function vehicleName(v, fleet) {
-  const id = v.vehicle?.label || v.vehicle?.vid || v.vehicle?.id;
-  const info = id ? fleetInfo(fleet, v.vehicle) : null;
-  return { title: id ? `Véhicule ${id}` : 'Véhicule', info };
+// Nom du mode affiché à la place du numéro de véhicule (illisible pour les voyageurs).
+function vehicleMode(route) {
+  const name = `${route.short_name || ''} ${route.long_name || ''}`;
+  if (/\bBHNS\b/i.test(name)) return 'BHNS';
+  const t = Number(route.type);
+  if (t === 0 || (t >= 900 && t < 1000)) return 'Tram';
+  if (t === 1 || (t >= 400 && t < 500)) return 'Métro';
+  if (t === 2 || (t >= 100 && t < 200)) return 'Train';
+  if (t === 4 || (t >= 1000 && t < 1100) || t === 1200) return 'Bateau';
+  if (t === 5) return 'Tramway à câble';
+  if (t === 6 || (t >= 1300 && t < 1400)) return 'Téléphérique';
+  if (t === 7 || t === 1400) return 'Funiculaire';
+  if (t === 11 || (t >= 800 && t < 900)) return 'Trolleybus';
+  if (t === 12) return 'Monorail';
+  if (t >= 200 && t < 300) return 'Car';
+  return 'Bus';
+}
+
+function vehicleName(v, fleet, route) {
+  const info = v.vehicle ? fleetInfo(fleet, v.vehicle) : null;
+  return { title: vehicleMode(route), info };
 }
 
 function fleetLine(info) {
@@ -766,9 +783,10 @@ function drawStopsList(body, net, route, d, data, { vs = [], live = false, fleet
   const color = route.color || '#2ec4b6';
   const items = [];
   const n = vs.length;
+  const modeName = vehicleMode(route).toLowerCase();
   items.push(h('li.vnote', icon(live ? 'bus' : 'info', { size: 18 }), h('span',
-    live ? `${n ? n : 'Aucun'} véhicule${n > 1 ? 's' : ''} en direct dans cette direction.`
-      : data.tt ? `${n ? n : 'Aucun'} véhicule${n > 1 ? 's' : ''} dans cette direction. Positions estimées d'après les horaires (pas de temps réel pour ce réseau).`
+    live ? `${n ? n : 'Aucun'} ${modeName}${n > 1 ? 's' : ''} en direct dans cette direction.`
+      : data.tt ? `${n ? n : 'Aucun'} ${modeName}${n > 1 ? 's' : ''} dans cette direction. Positions estimées d'après les horaires (pas de temps réel pour ce réseau).`
         : 'Positions des véhicules indisponibles pour cette ligne.')));
   if (data.estimated) items.push(h('li.vnote', icon('info', { size: 18 }), h('span', 'Ordre des arrêts approximatif (données de courses indisponibles).')));
   d.stops.forEach((s, i) => {
@@ -783,18 +801,18 @@ function drawStopsList(body, net, route, d, data, { vs = [], live = false, fleet
       h('a.row', { href: `#/arret/${encodeURIComponent(net.id)}/${encodeURIComponent(s.id)}` },
         h('span.rail', h('span.dot')),
         h('div.row-main', h('div.row-title', s.name), shut ? h('div.closed-tag', icon('close', { size: 14 }), 'Non desservi (voir Info trafic)') : null, others.length ? badges(others, 6) : null,
-          ...at.map((v) => { const vn = vehicleName(v, fleet); return h('div.veh-tag', icon('bus', { size: 16 }), h('span', live ? `${vn.title} à l'arrêt` : 'Véhicule à l\'arrêt', vn.info?.model ? h('span.veh-tag-sub', ` · ${vn.info.model}`) : null)); })),
+          ...at.map((v) => { const vn = vehicleName(v, fleet, route); return h('div.veh-tag', icon('bus', { size: 16 }), h('span', `${vn.title} à l'arrêt${live ? '' : ' (estimé)'}`, vn.info?.model ? h('span.veh-tag-sub', ` · ${vn.info.model}`) : null)); })),
         h('span.wait', shut ? '' : pass),
         icon('chevron', { cls: 'chev' }),
       )));
     if (after.length && i < d.stops.length - 1) {
       for (const v of after) {
-        const vn = vehicleName(v, fleet);
+        const vn = vehicleName(v, fleet, route);
         const eta = !live && v.arrive != null ? `arrivée ${waitLabel(Math.max(0, Math.round(v.arrive - nowMin)), hhmm(Math.round(v.arrive)))}` : null;
         items.push(h('li.veh-between', { style: { '--lc': color } },
           h('span.rail', h('span.veh-ico', icon('bus', { size: 16 }))),
           h('div.veh-box',
-            h('div.veh-box-title', live ? vn.title : 'Véhicule (estimé)'),
+            h('div.veh-box-title', live ? vn.title : `${vn.title} (position estimée)`),
             h('div.small', `Entre ${s.name} et ${d.stops[v.next]?.name || ''}`),
             eta ? h('div.small.muted', eta) : null,
             fleetLine(vn.info),
