@@ -535,6 +535,9 @@ def resolve_url(src: dict) -> str:
                         and (r.get("original_url") or r.get("url"))]
                 # on évite les GTFS-Flex (transport à la demande) quand un GTFS classique existe
                 gtfs.sort(key=lambda r: "flex" in ((r.get("title") or "") + (r.get("original_url") or "")).lower())
+                if src.get("resource_match"):  # ex. "EN_COURS" pour éviter la version « à venir »
+                    m = src["resource_match"].lower()
+                    gtfs.sort(key=lambda r: m not in ((r.get("title") or "") + (r.get("original_url") or "") + (r.get("url") or "")).lower())
                 if gtfs:
                     return gtfs[0].get("original_url") or gtfs[0].get("url")
             log(f"  pas de GTFS pour le jeu {slug} dans l'API")
@@ -637,9 +640,18 @@ def main(argv=None) -> int:
                 if src_name in local:
                     path = Path(local[src_name])
                 else:
-                    url = resolve_url(src_cfg)
                     path = Path(td) / f"{src_name}.zip"
-                    download(url, path)
+                    candidates = [resolve_url(src_cfg)]
+                    if src_cfg.get("url") and src_cfg["url"] not in candidates:
+                        candidates.append(src_cfg["url"])  # URL fixe en secours
+                    for i, url in enumerate(candidates):
+                        try:
+                            download(url, path)
+                            break
+                        except Exception as e:
+                            if i == len(candidates) - 1:
+                                raise
+                            log(f"  {e} : essai de l'URL de secours")
                 data = SourceData(Gtfs(path), src_cfg.get("bbox"))
             except Exception as e:
                 log(f"  ÉCHEC source {src_name}: {e}")

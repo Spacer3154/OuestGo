@@ -101,8 +101,10 @@ def check_feed(url: str, route_ids: set, trip_ids: set, stop_ids: set, timeout: 
     cited = len(ids["route"]) + len(ids["trip"]) + len(ids["stop"])
     hits = len(ids["route"] & route_ids) + len(ids["trip"] & trip_ids) + len(ids["stop"] & stop_ids)
     res["entities"] = ids["entities"]
-    # flux partagé (agrégat régional) : il suffit qu'une partie corresponde à ce réseau
-    res["match"] = None if cited == 0 else hits > 0
+    res["cited"], res["hits"] = cited, hits
+    # au moins la moitié des identifiants cités doivent exister (des id courts comme « 1 »
+    # peuvent coïncider par hasard avec un autre GTFS)
+    res["match"] = None if cited == 0 else hits * 2 >= cited
     return res
 
 
