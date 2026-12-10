@@ -1676,10 +1676,10 @@ function netAvatar(n, small = false) {
   for (const ch of n.id) hash = (hash * 31 + ch.charCodeAt(0)) % 360;
   const cls = small ? 'span.net-avatar.net-avatar-sm' : 'span.net-avatar';
   const initials = () => h(cls, { style: { background: `hsl(${hash} 55% 38%)` } }, txt);
-  const src = networkLogo(n.id);
-  if (!src) return initials();
-  const img = h('img', { src, alt: '', loading: 'lazy', decoding: 'async' });
-  const el = h(`${cls}.net-logo`, { title: n.name }, img);
+  const logo = networkLogo(n.id);
+  if (!logo) return initials();
+  const img = h('img', { src: logo.src, alt: '', loading: 'lazy', decoding: 'async' });
+  const el = h(`${cls}.net-logo`, { title: n.name, style: logo.bg ? { background: logo.bg } : null }, img);
   img.addEventListener('error', () => el.replaceWith(initials()), { once: true });
   return el;
 }
