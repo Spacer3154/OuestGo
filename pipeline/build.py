@@ -245,6 +245,31 @@ def group_stops(stops: dict[str, dict], used: set[str], radius_m: float) -> dict
 
 # --------------------------------------------------------------------------- network build
 
+FLEET_DIR = ROOT / "pipeline" / "fleet"
+
+
+def load_fleet(nid: str) -> dict[str, dict]:
+    """Parc d'un réseau : pipeline/fleet/<id>.toml -> {numéro de parc: {model, length, doors, …}}.
+
+    [[series]] couvre une plage de numéros (from/to, préfixe facultatif) ;
+    [vehicles."123"] décrit un véhicule précis et l'emporte sur les séries.
+    """
+    path = FLEET_DIR / f"{nid}.toml"
+    if not path.exists():
+        return {}
+    cfg = tomllib.loads(path.read_text("utf-8"))
+    out: dict[str, dict] = {}
+    keys = ("model", "length", "doors", "energy", "type", "year", "notes")
+    for serie in cfg.get("series", []):
+        info = {k: serie[k] for k in keys if k in serie}
+        prefix, width = serie.get("prefix", ""), int(serie.get("width", 0))
+        for n in range(int(serie["from"]), int(serie["to"]) + 1):
+            out[f"{prefix}{str(n).zfill(width)}"] = dict(info)
+    for num, v in cfg.get("vehicles", {}).items():
+        out[str(num)] = {**out.get(str(num), {}), **{k: v[k] for k in keys if k in v}}
+    return out
+
+
 class SourceData:
     """Contenu d'un GTFS chargé une seule fois, partagé par tous les réseaux qui en sont issus."""
 
@@ -476,6 +501,11 @@ def build_network(net: dict, src: SourceData, settings: dict, out_dir: Path, sou
     # timetable.json (+ shapes.json) : courses pour le calcul d'itinéraire et les fiches ligne
     tt = write_timetable(tmp, g, per_trip, trips, gmap, published, [s["id"] for s in stops_out], cal, stops)
 
+    # fleet.json : parc de véhicules saisi à la main (pipeline/fleet/<id>.toml), facultatif
+    fleet = load_fleet(net["id"])
+    if fleet:
+        write_json(tmp / "fleet.json", {"vehicles": fleet})
+
     final = out_dir
     if final.exists():
         shutil.rmtree(final)
@@ -500,6 +530,7 @@ def build_network(net: dict, src: SourceData, settings: dict, out_dir: Path, sou
             "routes": f"{nid}/routes.json",
             "calendar": f"{nid}/calendar.json",
             "departures": f"{nid}/departures/",
+            **({"fleet": f"{nid}/fleet.json"} if fleet else {}),
             "timetable": f"{nid}/timetable.json",
             **({"shapes": f"{nid}/shapes.json"} if tt["shapes"] else {}),
         },
