@@ -20,7 +20,7 @@ import { startGuidance, whenStyleReady } from './guidance.js';
 const RECENT_KEY = 'itinerary-recent';
 const MODE = { 0: 'Tram', 1: 'Métro', 2: 'Train', 3: 'Bus', 4: 'Bateau', 5: 'Tram', 6: 'Téléphérique', 7: 'Funiculaire', 11: 'Trolley', 12: 'Monorail' };
 const ICON = { 0: '🚊', 1: '🚇', 2: '🚆', 3: '🚌', 4: '⛴️', 5: '🚋', 6: '🚡', 7: '🚞', 11: '🚎', 12: '🚝' };
-const LAYERS = ['itin-walk', 'itin-casing', 'itin-line', 'itin-points', 'itin-ends', 'itin-target', 'itin-me-acc', 'itin-me'];
+const LAYERS = ['itin-walk', 'itin-casing', 'itin-line', 'itin-inner', 'itin-labels', 'itin-points', 'itin-ends', 'itin-target', 'itin-me-acc', 'itin-me'];
 const SOURCES = ['itin-lines', 'itin-points', 'itin-target', 'itin-me'];
 const SORTS = [['dep', 'Départ'], ['dur', 'Plus rapide'], ['transfers', 'Moins de changements'], ['walk', 'Moins de marche']];
 
@@ -671,6 +671,9 @@ class ItineraryView {
         if (a >= 0 && b > a) coords = [coords[0], ...line.slice(a, b + 1), coords[coords.length - 1]];
       }
       features.push({ type: 'Feature', properties: { kind: 'ride', color: l.route.color || '#5b6b80' }, geometry: { type: 'LineString', coordinates: coords } });
+      for (const st of l.stops.slice(1, -1)) {
+        points.push({ type: 'Feature', properties: { kind: 'inner', color: l.route.color || '#5b6b80', name: g.stops[st.stop].name }, geometry: { type: 'Point', coordinates: pt(st.stop) } });
+      }
       for (const i of [l.from, l.to]) {
         points.push({ type: 'Feature', properties: { kind: 'stop', color: l.route.color || '#5b6b80', name: g.stops[i].name }, geometry: { type: 'Point', coordinates: pt(i) } });
       }
@@ -699,6 +702,12 @@ class ItineraryView {
           layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#ffffff', 'line-width': 10 } });
         map.addLayer({ id: 'itin-line', type: 'line', source: 'itin-lines', filter: ['==', ['get', 'kind'], 'ride'],
           layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ['get', 'color'], 'line-width': 6 } });
+        // arrêts intermédiaires : petits points, nom affiché en zoomant
+        map.addLayer({ id: 'itin-inner', type: 'circle', source: 'itin-points', filter: ['==', ['get', 'kind'], 'inner'],
+          paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 11, 2, 15, 5], 'circle-color': '#ffffff', 'circle-stroke-color': ['get', 'color'], 'circle-stroke-width': 2 } });
+        map.addLayer({ id: 'itin-labels', type: 'symbol', source: 'itin-points', minzoom: 13.5, filter: ['in', ['get', 'kind'], ['literal', ['inner', 'stop']]],
+          layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Regular'], 'text-size': 12, 'text-offset': [0.9, 0], 'text-anchor': 'left', 'text-optional': true },
+          paint: { 'text-color': '#0b1526', 'text-halo-color': '#ffffff', 'text-halo-width': 1.5 } });
         map.addLayer({ id: 'itin-points', type: 'circle', source: 'itin-points', filter: ['==', ['get', 'kind'], 'stop'],
           paint: { 'circle-radius': 6, 'circle-color': '#ffffff', 'circle-stroke-color': ['get', 'color'], 'circle-stroke-width': 3 } });
         map.addLayer({ id: 'itin-ends', type: 'circle', source: 'itin-points', filter: ['in', ['get', 'kind'], ['literal', ['from', 'to']]],
