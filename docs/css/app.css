@@ -165,7 +165,7 @@ h1, h2 { margin: 0; }
   background: var(--navy); color: #fff; font-weight: 600; box-shadow: var(--shadow);
 }
 .netsec { border-bottom: 1px solid var(--line); }
-.netsec summary { list-style: none; cursor: pointer; padding: 14px 16px; display: flex; align-items: baseline; gap: 10px; background: var(--bg-2); }
+.netsec summary { list-style: none; cursor: pointer; padding: 14px 16px; display: flex; align-items: center; gap: 10px; background: var(--bg-2); }
 .netsec summary::-webkit-details-marker { display: none; }
 .netsec-name { font-weight: 700; font-size: 1.05rem; }
 
@@ -360,6 +360,10 @@ h1, h2 { margin: 0; }
 .search-bar { display: flex; align-items: center; gap: 8px; margin: 4px 16px 8px; padding: 0 14px !important; border: 1px solid var(--line); border-radius: 24px; background: var(--bg-2); color: var(--muted); }
 .search-input { flex: 1; min-width: 0; height: 44px; border: 0; background: none; color: var(--fg); font: inherit; outline: none; }
 .net-avatar { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 12px; color: #fff; font-weight: 800; font-size: .9rem; flex: none; letter-spacing: .5px; }
+.net-avatar.net-logo { background: #fff; padding: 5px; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .08); overflow: hidden; }
+.net-avatar.net-logo img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.net-avatar-sm { width: 28px; height: 28px; border-radius: 8px; font-size: .68rem; }
+.net-avatar-sm.net-logo { padding: 3px; }
 .net-row { gap: 12px; }
 .net-tags { display: flex; gap: 6px; margin-top: 4px; flex-wrap: wrap; }
 .net-tag { padding: 1px 8px; border-radius: 10px; background: var(--bg-2); color: var(--muted); font-size: .72rem; font-weight: 700; }
