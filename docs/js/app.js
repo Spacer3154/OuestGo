@@ -724,6 +724,16 @@ async function renderLine(netId, routeId, tab = 'ligne', query, alive) {
     closed: closedStops(allAlerts, net),
     temps: (allAlerts?.temporaryStops || []).filter((t) => !t.routes?.length || t.routes.includes(routeId)),
   };
+  let redraw = null; // l'Info trafic arrive après l'affichage (réseau lent) : on barre les arrêts dès qu'elle est là
+  if (alerts === undefined) {
+    loadAlerts(net).then((all) => {
+      if (!alive() || !all) return;
+      disruption.closed = closedStops(all, net);
+      disruption.temps = (all.temporaryStops || []).filter((t) => !t.routes?.length || t.routes.includes(routeId));
+      if (alertsForRoute(all, route, lineStopIds).some((a) => a.current)) { const t = $('tabs').lastElementChild; if (t && !t.querySelector('.tab-dot')) t.append(h('span.tab-dot')); }
+      redraw?.();
+    }).catch(() => {});
+  }
 
   const key = lineFavoriteKey(netId, routeId);
   let isFav = !!(await getFavorite(key));
@@ -820,6 +830,7 @@ async function renderLine(netId, routeId, tab = 'ligne', query, alive) {
     cd.restart();
   };
   app.cleanup.push(() => cd.stop());
+  redraw = draw;
   drawDir();
   draw();
   await refresh();
@@ -1111,9 +1122,15 @@ function addMapLayers(map, style) {
       paint: { 'text-color': '#0b1526', 'text-halo-color': '#ffffff', 'text-halo-width': 1.5 },
     }, 'line-casing');
     map.addLayer({
-      id: 'line-stops-label', type: 'symbol', source: 'line-stops', minzoom: 12,
+      id: 'line-stops-label', type: 'symbol', source: 'line-stops', minzoom: 12, filter: ['!=', ['get', 'closed'], true],
       layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Regular'], 'text-size': 12, 'text-offset': [0.9, 0], 'text-anchor': 'left', 'text-optional': true },
       paint: { 'text-color': '#0b1526', 'text-halo-color': '#ffffff', 'text-halo-width': 1.5 },
+    });
+    // arrêt non desservi : nom en rouge, visible dès le zoom de la ligne entière
+    map.addLayer({
+      id: 'line-stops-closed-label', type: 'symbol', source: 'line-stops', filter: ['==', ['get', 'closed'], true],
+      layout: { 'text-field': ['concat', ['get', 'name'], ' (non desservi)'], 'text-font': ['Noto Sans Regular'], 'text-size': 12, 'text-offset': [0.9, 0], 'text-anchor': 'left' },
+      paint: { 'text-color': '#b3261e', 'text-halo-color': '#ffffff', 'text-halo-width': 1.5 },
     });
   }
   map.on('click', 'stops', (e) => {
@@ -1441,15 +1458,23 @@ async function drawLineMap(body, net, route, d, data, state, { refresh = false, 
   }
   const map = await ensureMap();
   const color = route.color || '#2ec4b6';
+  // arrêts non desservis : barrés sur le plan et rappelés sous la carte
+  const shut = d.stops.filter((s) => isStopClosed(disruption?.closed, s, route.id));
+  map.getSource('line-stops').setData({
+    type: 'FeatureCollection',
+    features: d.stops.map((s, i) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [s.lon, s.lat] }, properties: { id: s.id, net: net.id, name: s.name, color, end: i === 0 || i === d.stops.length - 1, closed: shut.includes(s) } })),
+  });
+  map.getSource('temp-stops').setData(tempStopsGeo(disruption?.temps));
+  let note = body.querySelector('.map-closed');
+  if (shut.length) {
+    const content = [icon('close', { size: 16 }), h('span', h('strong', shut.length > 1 ? 'Arrêts non desservis : ' : 'Arrêt non desservi : '), shut.map((s) => s.name).join(', '))];
+    if (note) note.replaceChildren(...content);
+    else body.querySelector('.map-holder')?.after(h('div.map-closed', content));
+  } else note?.remove();
   if (!refresh) {
     map.resize();
     map.getSource('line').setData({ type: 'Feature', geometry: { type: 'LineString', coordinates: d.coords }, properties: { color } });
-    map.getSource('line-stops').setData({
-      type: 'FeatureCollection',
-      features: d.stops.map((s, i) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [s.lon, s.lat] }, properties: { id: s.id, net: net.id, name: s.name, color, end: i === 0 || i === d.stops.length - 1, closed: isStopClosed(disruption?.closed, s, route.id) } })),
-    });
     lineMapOn = true;
-    map.getSource('temp-stops').setData(tempStopsGeo(disruption?.temps));
     hideStops(map);
     // On cadre la ligne une seule fois : les actualisations ne touchent pas au zoom de l'utilisateur.
     const lons = d.coords.map((c) => c[0]);

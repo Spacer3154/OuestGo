@@ -297,6 +297,8 @@ h1, h2 { margin: 0; }
 .dep-closed { display: inline-flex; align-items: center; gap: 4px; margin-top: 4px; padding: 3px 10px; border-radius: 10px; background: #fde8e6; color: #b3261e; font-size: .8rem; font-weight: 700; }
 .dep.closed .row-title { color: var(--muted); }
 .dep-closed-note { color: #b3261e; margin: 4px 0 8px; }
+.map-closed { display: flex; align-items: flex-start; gap: 6px; margin: 8px 12px 0; padding: 8px 12px; border-radius: 12px; background: #fde8e6; color: #b3261e; font-size: .85rem; }
+.map-closed svg { flex: none; margin-top: 1px; }
 .closed-tag { display: inline-flex; align-items: center; gap: 4px; margin-top: 4px; padding: 2px 8px; border-radius: 10px; background: #fde8e6; color: #b3261e; font-size: .78rem; font-weight: 600; }
 
 /* Prochains passages : deux colonnes (prochain, suivant) et icône « en direct » */
