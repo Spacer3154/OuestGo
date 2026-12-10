@@ -293,6 +293,7 @@ class Guidance {
     this.offLine = false;
     this.announce(auto);
     this.drawTarget();
+    this.buildSiv();
     this.update();
   }
 
@@ -384,6 +385,7 @@ class Guidance {
     this.card = h('div', { class: 'guide-card', role: 'status', 'aria-live': 'polite' });
     this.list = h('ol', { class: 'guide-list' });
     this.voiceBtn = h('button', { class: 'guide-tool', type: 'button', onclick: () => this.toggleVoice() });
+    this.siv = h('div', { class: 'guide-siv', hidden: true, 'aria-hidden': 'true' });
     this.recenterBtn = h('button', { class: 'guide-recenter', type: 'button', hidden: true, onclick: () => this.recenter() }, '◎ Recentrer');
     this.panel = h('div', { class: 'guide' },
       this.recenterBtn,
@@ -394,9 +396,52 @@ class Guidance {
         this.voiceBtn,
         h('button', { class: 'guide-stop', type: 'button', onclick: () => this.onExit() }, 'Arrêter')),
       this.card,
+      this.siv,
       h('details', { class: 'guide-more' }, h('summary', {}, 'Tout le trajet'), this.list));
     this.updateVoiceBtn();
     this.host.append(this.panel);
+    this.buildSiv();
+  }
+
+  // ---------- défilement des arrêts façon écran d'information voyageur
+  // Les arrêts passés se grisent, rétrécissent et remontent ; le prochain arrêt grossit au centre.
+  buildSiv() {
+    const s = this.step;
+    const { h } = this;
+    if (s.kind !== 'wait' && s.kind !== 'ride') {
+      this.siv.hidden = true;
+      this.sivItems = null;
+      return;
+    }
+    const last = s.pts.length - 1;
+    this.sivItems = s.pts.map((p, k) => h('li', { class: `siv-stop${k === last ? ' siv-alight' : ''}${k === 0 ? ' siv-board' : ''}` },
+      h('span', { class: 'siv-dot' }),
+      h('span', { class: 'siv-name' }, p.name),
+      h('span', { class: 'siv-time' }, k === last ? `Descente · ${fmtTime(p.time)}` : fmtTime(p.time))));
+    this.sivList = h('ol', { class: 'siv-list' }, this.sivItems);
+    this.siv.style.setProperty('--line', s.leg.route.color || '#5b6b80');
+    this.siv.replaceChildren(this.sivList);
+    this.siv.hidden = false;
+    this.sivCur = -1;
+    this.sivList.style.transition = 'none';
+    requestAnimationFrame(() => { this.updateSiv(); requestAnimationFrame(() => { if (this.sivList) this.sivList.style.transition = ''; }); });
+  }
+
+  updateSiv() {
+    const s = this.step;
+    if (!this.sivItems || (s.kind !== 'wait' && s.kind !== 'ride')) return;
+    const n = this.sivItems.length;
+    const cur = s.kind === 'wait' ? 0 : Math.min(n - 1, Math.floor(this.progress + 0.1) + 1);
+    if (cur === this.sivCur) return;
+    this.sivCur = cur;
+    this.sivItems.forEach((li, k) => {
+      li.classList.toggle('siv-passed', k < cur);
+      li.classList.toggle('siv-next', k === cur);
+    });
+    // centre le prochain arrêt (les tailles changent par transform : la mise en page reste stable)
+    const li = this.sivItems[cur];
+    const y = li.offsetTop + li.offsetHeight / 2 - this.siv.clientHeight / 2;
+    this.sivList.style.transform = `translateY(${-Math.max(0, y)}px)`;
   }
 
   toggleVoice() {
@@ -464,7 +509,8 @@ class Guidance {
       m.icon = this.ui.ICON[s.leg.route.type] || '🚌';
       m.title = left <= 1 ? `Descendez au prochain arrêt : ${s.target.name}` : `Descente à ${s.target.name}`;
       m.big = left <= 1 ? 'Prochain arrêt' : `${left} arrêts`;
-      if (left > 1) m.lines.push(`Prochain arrêt : ${nextStop.name}`);
+      // le prochain arrêt est mis en avant dans le défilement des arrêts, sous la carte
+      if (left > 1 && !this.sivItems) m.lines.push(`Prochain arrêt : ${nextStop.name}`);
       m.lines.push(`Arrivée prévue ${fmtTime(s.leg.arr)}`);
       if (!gps) m.lines.push('Position estimée d\'après les horaires.');
       else if (this.offLine) m.lines.push('Position éloignée de la ligne : avancement estimé.');
@@ -494,6 +540,7 @@ class Guidance {
     if (this.stopped) return;
     const { h } = this;
     const m = this.model();
+    this.updateSiv();
     const key = JSON.stringify([this.i, m.tone, m.big, m.action, m.lines.map((l) => (Array.isArray(l) ? l.map((x) => (typeof x === 'string' ? x : x.textContent)).join('') : l)),
       typeof m.title === 'string' ? m.title : m.title.map((x) => (typeof x === 'string' ? x : x.textContent)).join('')]);
     if (key === this.lastKey) return;

@@ -150,3 +150,99 @@
   .guide-recenter { background: #1e293b; color: #fff; }
 }
 .itin.itin-detail .itin-row, .itin.itin-detail .itin-head > .itin-go { display: none; }
+
+/* ---- 0.2.7 : mise en page plus lisible ---- */
+/* Recherche : une fois les trajets affichés, le bouton Rechercher disparaît (le calcul est automatique). */
+.itin.itin-has-results .itin-head > .itin-go { display: none; }
+.itin-head { gap: 8px; padding-bottom: 12px; }
+.itin-row { flex-wrap: nowrap; }
+.itin-when-label { flex-wrap: nowrap; min-width: 0; }
+.itin-when { min-width: 0; flex: 1; }
+/* Détail : l'en-tête de recherche laisse la place au trajet */
+.itin.itin-detail .itin-head { display: none; }
+.itin-detail .itin-results { padding: 0; gap: 0; }
+.itin-tripbar { position: sticky; top: 0; z-index: 3; display: flex; align-items: center; gap: 8px; padding: 10px 12px;
+  background: var(--itin-navy); color: #fff; }
+.itin-tb-btn { flex: none; width: 40px; height: 40px; border-radius: 10px; border: 1.5px solid rgba(255,255,255,.6); background: transparent; color: #fff; font-size: 1.3rem; line-height: 1; }
+.itin-tb-route { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; background: rgba(255,255,255,.12); border: 0; color: #fff;
+  border-radius: 10px; padding: 9px 12px; text-align: left; font-weight: 600; }
+.itin-tb-route span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.itin-tb-route .itin-tb-arrow { flex: none; color: var(--itin-accent); }
+.itin-map-slot { position: relative; height: 32vh; min-height: 200px; }
+.itin-map-slot > .itin-map { position: absolute; inset: 0; min-height: 0; }
+.itin-summary { display: grid; gap: 8px; padding: 14px 16px 6px; }
+.itin-summary-top { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.itin-summary .itin-times { font-size: 1.5rem; }
+.itin-summary .itin-dur { font-size: 1.15rem; }
+.itin-summary small { color: var(--itin-muted); font-size: .9rem; }
+.itin-summary .itin-bar { height: 8px; margin: 0; }
+
+/* Frise du trajet */
+.itin-trip { list-style: none; margin: 0; padding: 8px 12px 0; display: grid; gap: 0; }
+.itin-tl { display: grid; grid-template-columns: 48px 28px 1fr; align-items: center; min-height: 44px; }
+.itin-tl-time { font-weight: 800; font-variant-numeric: tabular-nums; text-align: right; padding-right: 4px; }
+.itin-tl-dot { display: grid; place-items: center; align-self: stretch; position: relative; font-size: .95rem; }
+.itin-tl-main { display: grid; gap: 2px; padding: 8px 0 8px 8px; min-width: 0; }
+.itin-tl-main small { color: var(--itin-muted); }
+.itin-tl-end .itin-tl-main strong { font-size: 1.05rem; }
+.itin-tl-end .itin-tl-dot::after { content: ""; width: 16px; height: 16px; border-radius: 50%; background: #22c55e; border: 3px solid var(--itin-bg); box-shadow: 0 0 0 2px #22c55e; }
+.itin-tl-dest .itin-tl-dot::after { background: var(--itin-fg); box-shadow: 0 0 0 2px var(--itin-fg); border-radius: 4px; }
+.itin-tl-walk .itin-tl-dot::before, .itin-tl-wait .itin-tl-dot::before { content: ""; position: absolute; top: 0; bottom: 0; left: 50%; width: 0;
+  border-left: 3px dotted var(--itin-muted); transform: translateX(-50%); z-index: -1; }
+.itin-tl-walk .itin-tl-dot, .itin-tl-wait .itin-tl-dot { z-index: 0; }
+.itin-tl-walk .itin-tl-dot { background: linear-gradient(var(--itin-bg), var(--itin-bg)) center / 22px 22px no-repeat; }
+
+/* Bloc véhicule */
+.itin-ride { margin: 6px 0; border-radius: 14px; background: var(--bg-2, #f2f5f9); border-left: 6px solid var(--line); overflow: hidden; }
+.itin-ride .itin-ride-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px 4px; }
+.itin-ride .itin-badge { height: 28px; min-width: 32px; font-size: 1rem; }
+.itin-ride-dir { display: flex; flex-direction: column; min-width: 0; }
+.itin-ride-dir strong { font-size: 1.02rem; line-height: 1.25; }
+.itin-ride-dir small { color: var(--itin-muted); }
+.itin-ride-stops { list-style: none; margin: 0; padding: 4px 0 8px; }
+.itin-rs { display: grid; grid-template-columns: 52px 1fr; align-items: center; gap: 8px; position: relative; padding: 4px 12px 4px 0; }
+.itin-rs-time { font-weight: 800; font-variant-numeric: tabular-nums; text-align: right; }
+.itin-rs-name { display: flex; flex-direction: column; min-width: 0; padding-left: 18px; position: relative; }
+.itin-rs-name small { color: var(--itin-muted); font-size: .78rem; text-transform: uppercase; letter-spacing: .4px; }
+.itin-rs-name strong { font-size: 1.05rem; }
+.itin-rs-board .itin-rs-name::before, .itin-rs-alight .itin-rs-name::before { content: ""; position: absolute; left: 0; top: 50%; width: 12px; height: 12px; margin-top: -6px;
+  border-radius: 50%; background: var(--itin-bg); border: 3px solid var(--line); }
+.itin-rs-inner details { padding-left: 18px; color: var(--itin-muted); font-size: .9rem; }
+.itin-rs-inner summary { cursor: pointer; padding: 4px 0; }
+.itin-rs-inner ol { list-style: none; margin: 0; padding: 2px 0 4px; display: grid; gap: 3px; }
+.itin-rs-inner ol li { display: flex; gap: 10px; }
+.itin-rs-inner ol span { font-variant-numeric: tabular-nums; min-width: 40px; }
+
+/* Bouton de guidage collé en bas */
+.itin-start-wrap { position: sticky; bottom: 0; z-index: 2; padding: 12px 12px calc(12px + env(safe-area-inset-bottom));
+  background: linear-gradient(transparent, var(--itin-bg) 35%); }
+.itin-start-wrap .itin-start { margin: 0; box-shadow: 0 4px 14px rgba(5,21,47,.25); }
+
+/* Défilement des arrêts pendant le guidage (écran d'information voyageur) */
+.guide-siv { position: relative; height: 196px; overflow: hidden; border-radius: 16px; background: #0b1526; color: #fff;
+  -webkit-mask-image: linear-gradient(transparent, #000 22%, #000 78%, transparent); mask-image: linear-gradient(transparent, #000 22%, #000 78%, transparent); }
+.guide-siv[hidden] { display: none; }
+.siv-list { list-style: none; margin: 0; padding: 70px 0; position: relative; transition: transform .7s cubic-bezier(.2, .7, .2, 1); }
+.siv-list::before { content: ""; position: absolute; left: 27px; top: 0; bottom: 0; width: 6px; background: var(--line); border-radius: 3px; }
+.siv-stop { position: relative; display: grid; grid-template-columns: 60px 1fr auto; align-items: center; height: 46px; padding-right: 14px;
+  transform-origin: 60px 50%; transition: transform .6s ease, opacity .6s ease, color .6s ease; }
+.siv-dot { justify-self: center; width: 14px; height: 14px; border-radius: 50%; background: #fff; border: 3px solid var(--line); position: relative; z-index: 1;
+  transition: transform .6s ease, background .6s ease; }
+.siv-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-left: 4px; }
+.siv-time { font-size: .8rem; color: #9fb3cc; font-variant-numeric: tabular-nums; padding-left: 8px; }
+.siv-passed { opacity: .35; transform: scale(.82) translateY(-4px); color: #9aa7b8; }
+.siv-passed .siv-dot { background: #64748b; border-color: #64748b; }
+.siv-next { transform: scale(1.22); }
+.siv-next .siv-name { font-weight: 800; }
+.siv-next .siv-dot { transform: scale(1.35); background: var(--itin-accent, #5be38f); border-color: #fff; box-shadow: 0 0 0 4px rgba(91,227,143,.35); }
+.siv-alight .siv-name { color: #fde68a; }
+.siv-alight .siv-dot { border-radius: 4px; }
+@media (prefers-reduced-motion: reduce) { .siv-list, .siv-stop, .siv-dot { transition: none; } }
+.itin-row { min-width: 0; }
+.itin-when-label { flex: 1; }
+.itin-mode-select, .itin-now { flex: none; }
+.itin-when { flex: 1 1 0; width: 0; }
+.itin-chip.on { background: var(--itin-accent); border-color: var(--itin-accent); color: #0b1526; }
+.guide { max-height: 64vh; }
+.guide-card:has(+ .guide-siv:not([hidden])) .guide-big { font-size: 1.6rem; }
+.itin-now { width: 36px; height: 36px; padding: 0; display: grid; place-items: center; font-size: 1.1rem; }
