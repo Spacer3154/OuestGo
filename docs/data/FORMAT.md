@@ -150,6 +150,15 @@ const next = file.d.filter(([m, , , s]) =>
 ).slice(0, 10);
 ```
 
+## `<id>/fleet.json` — parc de véhicules (facultatif)
+
+```json
+{"vehicles": {"T008": {"model": "Alstom Citadis", "length": 33, "doors": 6, "energy": "électrique"}}}
+```
+
+Clé = numéro de parc (`vehicle.label` du GTFS-RT, à défaut `vehicle.id`). Présent seulement si
+`pipeline/fleet/<id>.toml` existe ; `networks.json` le déclare alors dans `files.fleet`.
+
 ## `bikes.json` — vélos et trottinettes en libre-service
 
 ```json
