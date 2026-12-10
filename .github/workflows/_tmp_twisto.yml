@@ -7,11 +7,17 @@ jobs:
       - name: probe
         run: |
           K=152c60f3-5c40-4ce0-951c-54a1db3de767
-          H="https://prod.instant-system.com"
-          try() { echo "===== $1 ====="; curl -s -m 25 -D - "$1" "${@:2}" -o /tmp/b; echo "--- body ---"; head -c 1500 /tmp/b; echo; echo; }
-          try "$H/networks/63" -H "x-api-key: $K"
-          try "$H/networks" -H "x-api-key: $K"
-          try "$H/networks/63/disruptions" -H "x-api-key: $K"
-          try "$H/webservices/networks/63/disruptions" -H "x-api-key: $K"
-          try "$H/networks/63/disruptions?apikey=$K"
-          try "$H/networks/63/disruptions" -H "apikey: $K"
+          code() { curl -s -m 20 -o /tmp/b -w "%{http_code}" "$1" -H "x-api-key: $K" -H "Accept: application/json"; }
+          for base in \
+            "https://prod.instant-system.com" \
+            "https://api.instant-system.com" \
+            "https://gateway.instant-system.com" ; do
+            for pre in "" "core/" "api/" "v1/" "v2/" "v3/" "v4/" "ws/" "is-core/" "is-live/" "live/" "mobile/" "apigw/" "gateway/" "rest/" "apiv3/" ; do
+              u="$base/${pre}networks/63/disruptions"
+              c=$(code "$u")
+              line=$(head -c 120 /tmp/b | tr -d '\n')
+              [ "$c" = "404" ] && [ "${line#*Route Not Found}" != "$line" ] && continue
+              echo "$c  $u  ::  $line"
+            done
+          done
+          echo "=== DONE ==="
