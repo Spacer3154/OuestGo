@@ -4,14 +4,14 @@ jobs:
   probe:
     runs-on: ubuntu-latest
     steps:
-      - name: fetch disruptions
+      - name: probe
         run: |
-          set -e
-          for ep in disruptions "disruptions/boards/lines" "disruptions/board/light"; do
-            echo "===== /networks/63/$ep ====="
-            curl -s -m 30 "https://prod.instant-system.com/networks/63/$ep" \
-              -H "x-api-key: 152c60f3-5c40-4ce0-951c-54a1db3de767" \
-              -H "Accept: application/json" \
-              -H "Accept-Language: fr" | head -c 6000
-            echo; echo "----- (end) -----"
-          done
+          K=152c60f3-5c40-4ce0-951c-54a1db3de767
+          H="https://prod.instant-system.com"
+          try() { echo "===== $1 ====="; curl -s -m 25 -D - "$1" "${@:2}" -o /tmp/b; echo "--- body ---"; head -c 1500 /tmp/b; echo; echo; }
+          try "$H/networks/63" -H "x-api-key: $K"
+          try "$H/networks" -H "x-api-key: $K"
+          try "$H/networks/63/disruptions" -H "x-api-key: $K"
+          try "$H/webservices/networks/63/disruptions" -H "x-api-key: $K"
+          try "$H/networks/63/disruptions?apikey=$K"
+          try "$H/networks/63/disruptions" -H "apikey: $K"
