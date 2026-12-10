@@ -30,31 +30,59 @@ export async function setPresenceEnabled(on) {
   enabled = !!on;
   await setSetting(SETTING, enabled).catch(() => {});
   if (!enabled) await getPlugin()?.clear().catch(() => {});
-  else if (last) await send(last);
+  else { last = null; await push(); }
 }
 
 async function send(a) {
   try { await getPlugin().set(a); } catch (e) { console.warn('[WestGo] statut Discord', e); }
 }
 
-/**
- * Met à jour le statut. a = { details, state, start?, end? } (start/end en ms depuis l'epoch).
- * Discord limite details/state à 128 caractères.
- */
-export async function setPresence(a) {
-  if (!getPlugin()) return;
-  const clean = {
+// Deux niveaux : le guidage (prioritaire) et la navigation dans l'app (page consultée).
+const sessionStart = Date.now();
+let guide = null;
+let browse = null;
+
+function clean(a) {
+  return {
     details: String(a.details || '').slice(0, 128),
     state: String(a.state || '').slice(0, 128),
     ...(a.start ? { start: Math.round(a.start) } : {}),
     ...(a.end ? { end: Math.round(a.end) } : {}),
   };
-  if (last && JSON.stringify(last) === JSON.stringify(clean)) return;
-  last = clean;
-  if (await isPresenceEnabled()) await send(clean);
 }
 
-export async function clearPresence() {
-  last = null;
-  if (getPlugin()) await plugin.clear().catch(() => {});
+async function push() {
+  if (!getPlugin()) return;
+  // App en arrière-plan sans guidage : on n'affiche plus rien.
+  const cur = guide || (document.visibilityState === 'visible' ? browse : null);
+  if (!cur) {
+    if (last) { last = null; await plugin.clear().catch(() => {}); }
+    return;
+  }
+  if (last && JSON.stringify(last) === JSON.stringify(cur)) return;
+  last = cur;
+  if (await isPresenceEnabled()) await send(cur);
+}
+
+document.addEventListener('visibilitychange', () => { push(); });
+
+/**
+ * Statut pendant le guidage. a = { details, state, start?, end? } (start/end en ms depuis l'epoch).
+ * Discord limite details/state à 128 caractères.
+ */
+export function setPresence(a) {
+  guide = clean(a);
+  return push();
+}
+
+/** Fin du guidage : on revient au statut de navigation. */
+export function clearPresence() {
+  guide = null;
+  return push();
+}
+
+/** Statut hors guidage (page consultée), avec la durée depuis l'ouverture de l'app. */
+export function setBrowsing(details, state = 'WestGo, transports du Grand Ouest') {
+  browse = clean({ details, state, start: sessionStart });
+  return push();
 }
