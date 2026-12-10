@@ -22,6 +22,7 @@ Le Service Worker fonctionne sur `localhost`. Pour voir une modification de la c
 | `docs/js/data.js` | Chargement des JSON du pipeline (`docs/data/`, repli sur `docs/sample-data/`) |
 | `docs/js/schedule.js` | Calcul des prochains départs théoriques (gère les horaires après minuit) |
 | `docs/js/itinerary.js` | Écran Itinéraire : départ/arrivée (arrêts, GPS, adresses), heure, trajets, tracé sur la carte |
+| `docs/js/guidance.js` | Guidage GPS pas à pas pendant un trajet : suivi de position, arrêts restants, alerte de descente (vibration, bip, voix), repli sur les horaires sans GPS |
 | `docs/js/raptor.js` | Calcul d'itinéraire (algorithme RAPTOR) sur les `timetable.json`, multi-réseaux, correspondances à pied |
 | `docs/js/geocode.js` | Recherche d'adresses gratuite sans clé (Géoplateforme IGN, puis Photon / OpenStreetMap) |
 | `docs/css/itinerary.css` | Styles de l'écran Itinéraire (chargés par `itinerary.js`) |

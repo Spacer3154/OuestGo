@@ -89,3 +89,64 @@
 .itin-wait-ok { background: #dcfce7; color: #166534; }
 .itin-wait-warn { background: #ffedd5; color: #9a3412; }
 .itin-wait-risk { background: #fee2e2; color: #991b1b; }
+
+/* Partir / arriver, tri, frise des trajets */
+.itin-when-label { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.itin-mode-select { border-radius: 8px; border: 0; padding: 6px 8px; font: inherit; background: rgba(255,255,255,.12); color: #fff; color-scheme: dark; }
+.itin-sorts { display: flex; gap: 6px; overflow-x: auto; padding: 2px 0 4px; scrollbar-width: none; }
+.itin-chip { flex: none; border: 1.5px solid var(--itin-line); background: transparent; color: inherit; border-radius: 999px; padding: 6px 12px; font-size: .88rem; }
+.itin-chip.on { background: var(--itin-navy); border-color: var(--itin-navy); color: #fff; font-weight: 700; }
+.itin-tags { display: flex; gap: 6px; flex-wrap: wrap; }
+.itin-tag { font-size: .75rem; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: #dcfce7; color: #166534; }
+.itin-tag-soon { background: #dbeafe; color: #1e3a8a; }
+.itin-bar { display: flex; gap: 2px; height: 6px; border-radius: 3px; overflow: hidden; }
+.itin-seg { min-width: 3px; border-radius: 3px; }
+.itin-seg-walk { background: repeating-linear-gradient(to right, var(--itin-muted) 0 3px, transparent 3px 6px); }
+.itin-seg-wait { background: var(--itin-line); }
+.itin-actions { flex-wrap: wrap; justify-content: flex-start; }
+.itin-summary .itin-bar { width: 100%; margin: 4px 0; }
+.itin-start { width: 100%; margin-top: 6px; }
+.itin-start small { font-weight: 600; }
+
+/* Guidage GPS (docs/js/guidance.js) */
+.itin-host.guiding { flex: 1; min-height: 0; height: 100%; }
+.itin-host.guiding > .itin-map { flex: 1; min-height: 35vh; }
+.guide { position: relative; flex: none; max-height: 58vh; overflow-y: auto; background: var(--itin-bg, var(--bg, #fff)); color: var(--fg, #0b1526);
+  border-radius: 18px 18px 0 0; box-shadow: 0 -4px 16px rgba(5,21,47,.18); padding: 10px 14px calc(14px + env(safe-area-inset-bottom)); display: grid; gap: 10px; }
+.guide button { font: inherit; cursor: pointer; }
+.guide-recenter { position: absolute; top: -52px; right: 12px; z-index: 5; border: 0; border-radius: 999px; padding: 8px 14px; font-weight: 700;
+  background: #fff; color: #0b1526; box-shadow: 0 2px 8px rgba(5,21,47,.25); }
+.guide-recenter[hidden] { display: none; }
+.guide-bar { display: flex; align-items: center; gap: 6px; }
+.guide-count { flex: 1; text-align: center; font-size: .85rem; color: var(--muted, #5b6b80); }
+.guide-tool { width: 40px; height: 40px; border-radius: 10px; border: 1.5px solid var(--line, #e3e8ef); background: transparent; color: inherit; font-size: 1.2rem; line-height: 1; }
+.guide-tool:disabled { opacity: .4; }
+.guide-stop { border: 0; border-radius: 999px; padding: 9px 16px; background: #dc2626; color: #fff; font-weight: 700; }
+.guide-card { border-radius: 16px; padding: 14px 16px; display: grid; gap: 4px; background: var(--bg-2, #f1f5f9); border-left: 6px solid #2563eb; }
+.guide-card p { margin: 0; color: var(--muted, #5b6b80); }
+.guide-head { display: flex; align-items: center; gap: 10px; }
+.guide-icon { font-size: 1.6rem; flex: none; }
+.guide-title { font-size: 1.12rem; line-height: 1.3; }
+.guide-title .itin-badge { vertical-align: 1px; }
+.guide-big { font-size: 2rem; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1.1; }
+.guide-warn { border-left-color: #f59e0b; }
+.guide-risk { border-left-color: #dc2626; }
+.guide-ok { border-left-color: #16a34a; }
+.guide-alert { border-left-color: #dc2626; background: #fee2e2; color: #7f1d1d; animation: guide-pulse 1.2s ease-in-out infinite alternate; }
+.guide-alert p { color: #7f1d1d; }
+@keyframes guide-pulse { from { box-shadow: 0 0 0 0 rgba(220,38,38,.5); } to { box-shadow: 0 0 0 6px rgba(220,38,38,0); } }
+@media (prefers-reduced-motion: reduce) { .guide-alert { animation: none; } }
+.guide-act { justify-self: start; margin-top: 6px; border: 0; border-radius: 999px; padding: 10px 16px; font-weight: 700; background: var(--itin-accent, #5be38f); color: #0b1526; }
+.guide-act-ghost { background: transparent; border: 1.5px solid currentColor; color: inherit; }
+.guide-act:disabled { opacity: .5; }
+.guide-more summary { cursor: pointer; color: var(--muted, #5b6b80); font-size: .9rem; }
+.guide-list { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 6px; font-size: .92rem; }
+.guide-list li { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; padding-left: 12px; border-left: 3px solid var(--line, #e3e8ef); }
+.guide-list li.done { opacity: .5; }
+.guide-list li.current { border-left-color: #2563eb; font-weight: 700; }
+@media (prefers-color-scheme: dark) {
+  .guide-alert { background: #450a0a; color: #fecaca; }
+  .guide-alert p { color: #fecaca; }
+  .guide-recenter { background: #1e293b; color: #fff; }
+}
+.itin.itin-detail .itin-row, .itin.itin-detail .itin-head > .itin-go { display: none; }
