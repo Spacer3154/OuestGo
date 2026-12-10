@@ -610,20 +610,24 @@ def rss_candidates(page_url: str, html: bytes, limit_scripts: int = 6) -> list[s
     from urllib.parse import urljoin
     text = html.decode("utf-8", "replace")
     found: list[str] = []
-    srcs = re.findall(r"""<script[^>]*?\ssrc=["']?([^"'\s>]+)""", text, re.I)[:limit_scripts]
-    print(f"RSS {page_url} : scripts de l'appli : {srcs}", file=sys.stderr)
+    srcs = re.findall(r"""<script[^>]*?\ssrc=["']?([^"'\s>]+)""", text, re.I)[:limit_scripts + 2]
+    mb = re.search(r"""<base[^>]+href=["']([^"']+)""", text, re.I)
+    base = urljoin(page_url, mb.group(1)) if mb else page_url
+    srcs = [x.replace("&amp;", "&") for x in srcs if "tarteaucitron" not in x]
+    print(f"RSS {page_url} : scripts de l'appli (base {base}) : {srcs}", file=sys.stderr)
     for src in srcs:
         try:
-            js = _get(urljoin(page_url, src), BROWSER_UA, "*/*").decode("utf-8", "replace")
+            js = _get(urljoin(base, src), BROWSER_UA, "*/*").decode("utf-8", "replace")
         except Exception as e:
             print(f"  script {src} : {str(e)[:100]}", file=sys.stderr)
             continue
-        hits = [m.start() for m in re.finditer(r"rss", js, re.I)][:8]
+        hits = [m.start() for m in re.finditer(r"rss", js, re.I)][:20]
         print(f"  script {src} : {len(js)} car., « rss » x{len(hits)} : "
               f"{[js[max(0, i - 80):i + 80] for i in hits]}", file=sys.stderr)
         for lit in re.findall(r"[\"'`]([^\"'`\s<>]{0,160}rss[^\"'`\s<>]{0,160})[\"'`]", js, re.I):
-            if "/" in lit and lit not in found:
-                found.append(lit)
+            full = urljoin(base, lit)
+            if "/" in lit and full not in found:
+                found.append(full)
     return found
 
 
