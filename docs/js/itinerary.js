@@ -138,7 +138,7 @@ class ItineraryView {
     now.setSeconds(0, 0);
     this.when = h('input', { type: 'datetime-local', class: 'itin-when', value: toLocalInput(now), 'aria-label': 'Date et heure' });
     this.mode = h('select', { class: 'itin-mode-select', 'aria-label': 'Partir ou arriver' },
-      h('option', { value: 'dep' }, 'Partir le'), h('option', { value: 'arr' }, 'Arriver avant'));
+      h('option', { value: 'dep' }, 'Départ'), h('option', { value: 'arr' }, 'Arrivée'));
     this.sort = 'dep';
     this.suggest = h('ul', { class: 'itin-suggest', role: 'listbox', hidden: true });
     this.status = h('p', { class: 'itin-status', role: 'status' });
@@ -154,7 +154,7 @@ class ItineraryView {
       ),
       h('div', { class: 'itin-row' },
         h('div', { class: 'itin-when-label' }, this.mode, this.when),
-        h('button', { class: 'itin-now', type: 'button', onclick: () => { this.mode.value = 'dep'; this.when.value = toLocalInput(new Date()); this.search(); } }, 'Maintenant'),
+        h('button', { class: 'itin-now', type: 'button', title: 'Partir maintenant', 'aria-label': 'Partir maintenant', onclick: () => { this.mode.value = 'dep'; this.when.value = toLocalInput(new Date()); this.search(); } }, '⟳'),
       ),
       h('button', { class: 'itin-go', type: 'button', onclick: () => this.search() }, 'Rechercher'),
     );
@@ -256,6 +256,7 @@ class ItineraryView {
   }
 
   renderSuggest(items, note = null) {
+    this.root.classList.remove('itin-has-results');
     this.suggest.replaceChildren(...items, ...(note ? [h('li', { class: 'itin-snote' }, note)] : []));
     this.suggest.hidden = false;
     this.list.hidden = true;
@@ -432,6 +433,7 @@ class ItineraryView {
 
   renderResults(journeys, walkOnly, { origins, targets }) {
     this.root.classList.remove('itin-detail');
+    this.root.classList.add('itin-has-results');
     this.lastRender = [journeys, walkOnly, { origins, targets }];
     const fastest = Math.min(...journeys.map((j) => j.arrMin - j.depMin));
     const cards = this.sorted(journeys).map((j, i) => {
@@ -503,69 +505,72 @@ class ItineraryView {
 
   // ---------- écran 3 : détail d'un trajet
   renderDetail(j) {
-    this.root.classList.add('itin-detail'); // en-tête réduit : seuls départ et arrivée restent visibles
+    this.root.classList.add('itin-detail'); // l'en-tête de recherche laisse la place au trajet
     const g = this.graph;
     const stopName = (i) => (i == null ? null : g.stops[i].name);
-    const steps = [];
     const fromLabel = this.from.label;
     const toLabel = this.to.label;
+    const row = (cls, time, dot, ...content) => h('li', { class: `itin-tl ${cls}` },
+      h('span', { class: 'itin-tl-time' }, time), h('span', { class: 'itin-tl-dot', 'aria-hidden': 'true' }, dot), h('div', { class: 'itin-tl-main' }, ...content));
+    const steps = [row('itin-tl-end', fmtTime(j.depMin), null, h('strong', {}, fromLabel))];
     j.legs.forEach((l, k) => {
       if (l.mode === 'walk') {
         const dest = l.to == null ? toLabel : stopName(l.to);
-        steps.push(h('li', { class: 'itin-step itin-step-walk' },
-          h('span', { class: 'itin-step-time' }, fmtTime(l.dep)),
-          h('div', {}, h('strong', {}, `Marcher jusqu'à ${dest}`), h('small', {}, `${walkMinutes(l.dist)} min · ${distLabel(l.dist * 1.25)}`))));
+        steps.push(row('itin-tl-walk', '', '🚶', h('span', {}, h('strong', {}, `${walkMinutes(l.dist)} min à pied`), ` · ${distLabel(l.dist * 1.25)}`),
+          h('small', {}, `jusqu'à ${dest}`)));
         return;
       }
       // battement de correspondance (attente réelle, marche déduite) : vert ≥ 5 min, orange 2-4, rouge < 2
-      let wait = null;
       let prevRide = -1;
       for (let m = k - 1; m >= 0; m--) if (j.legs[m].mode === 'transit') { prevRide = m; break; }
       if (prevRide >= 0) {
         const walking = j.legs.slice(prevRide + 1, k).reduce((acc, w) => acc + walkMinutes(w.dist), 0);
         const w = l.dep - j.legs[prevRide].arr - walking;
         const cls = w >= 5 ? 'ok' : w >= 2 ? 'warn' : 'risk';
-        wait = h('span', { class: `itin-wait itin-wait-${cls}` }, w <= 0 ? 'Correspondance serrée' : `${w} min d'attente`);
+        steps.push(row('itin-tl-wait', '', '⏱', h('span', { class: `itin-wait itin-wait-${cls}` }, w <= 0 ? 'Correspondance serrée' : `${w} min d'attente`)));
       }
       const inner = l.stops.slice(1, -1);
-      const details = inner.length ? h('details', { class: 'itin-inner' },
-        h('summary', {}, `${inner.length} arrêt${inner.length > 1 ? 's' : ''} · ${duration(l.arr - l.dep)}`),
-        h('ol', {}, inner.map((s) => h('li', {}, h('span', {}, fmtTime(s.time)), ' ', stopName(s.stop))))) : h('small', { class: 'itin-inner' }, duration(l.arr - l.dep));
       const color = l.route.color || '#5b6b80';
-      steps.push(h('li', { class: 'itin-step itin-step-ride', style: { '--line': color } },
-        h('span', { class: 'itin-step-time' }, fmtTime(l.dep)),
-        h('div', {},
-          wait,
-          h('div', { class: 'itin-ride-head' }, h('span', { class: 'itin-micon' }, ICON[l.route.type] || '🚌'), badge(l.route),
-            h('span', {}, h('small', {}, `${MODE[l.route.type] || 'Bus'} · ${l.net.name}`), h('strong', {}, `Direction ${l.headsign}`))),
-          h('div', { class: 'itin-board' }, h('strong', {}, `Monter à ${stopName(l.from)}`)),
-          details,
-          h('div', { class: 'itin-alight' }, h('span', {}, fmtTime(l.arr)), h('strong', {}, `Descendre à ${stopName(l.to)}`)))));
+      const ride = h('li', { class: 'itin-ride', style: { '--line': color } },
+        h('div', { class: 'itin-ride-head' },
+          h('span', { class: 'itin-micon' }, ICON[l.route.type] || '🚌'), badge(l.route),
+          h('span', { class: 'itin-ride-dir' }, h('strong', {}, l.headsign), h('small', {}, `${MODE[l.route.type] || 'Bus'} · ${l.net.name}`))),
+        h('ol', { class: 'itin-ride-stops' },
+          h('li', { class: 'itin-rs itin-rs-board' }, h('span', { class: 'itin-rs-time' }, fmtTime(l.dep)), h('span', { class: 'itin-rs-name' }, h('small', {}, 'Monter à'), h('strong', {}, stopName(l.from)))),
+          inner.length ? h('li', { class: 'itin-rs itin-rs-inner' }, h('span', { class: 'itin-rs-time' }),
+            h('details', {},
+              h('summary', {}, `${inner.length} arrêt${inner.length > 1 ? 's' : ''} intermédiaire${inner.length > 1 ? 's' : ''} · ${duration(l.arr - l.dep)}`),
+              h('ol', {}, inner.map((st) => h('li', {}, h('span', {}, fmtTime(st.time)), stopName(st.stop)))))) : null,
+          h('li', { class: 'itin-rs itin-rs-alight' }, h('span', { class: 'itin-rs-time' }, fmtTime(l.arr)), h('span', { class: 'itin-rs-name' }, h('small', {}, 'Descendre à'), h('strong', {}, stopName(l.to))))));
+      steps.push(ride);
     });
-    const actions = h('div', { class: 'itin-actions' },
-      h('button', { class: 'itin-back', type: 'button', onclick: () => this.backToResults() }, '‹ Autres trajets'),
-      this.ctx.map ? h('button', { class: 'itin-back', type: 'button', onclick: () => this.showMap(j) }, '🗺 Carte') : null,
-      navigator.share ? h('button', { class: 'itin-back', type: 'button', onclick: () => this.share(j) }, 'Partager') : null);
+    steps.push(row('itin-tl-end itin-tl-dest', fmtTime(j.arrMin), null, h('strong', {}, toLabel)));
+
     const soon = this.startsIn(j);
     const start = h('button', { class: 'itin-go itin-start', type: 'button', onclick: () => this.startGuide(j) },
       '➤ Démarrer le guidage', soon != null ? h('small', {}, soon === 0 ? ' · départ maintenant' : ` · départ dans ${soon} min`) : null);
+    this.mapSlot = (this.ctx.map || this.ctx.showMap) ? h('div', { class: 'itin-map-slot' }) : null;
     this.status.textContent = '';
     this.list.replaceChildren(
-      actions,
+      h('div', { class: 'itin-tripbar' },
+        h('button', { class: 'itin-tb-btn', type: 'button', 'aria-label': 'Autres trajets', onclick: () => this.backToResults() }, '‹'),
+        h('button', { class: 'itin-tb-route', type: 'button', title: 'Modifier la recherche', onclick: () => this.backToResults() },
+          h('span', {}, fromLabel), h('span', { class: 'itin-tb-arrow' }, '→'), h('span', {}, toLabel)),
+        navigator.share ? h('button', { class: 'itin-tb-btn', type: 'button', 'aria-label': 'Partager', onclick: () => this.share(j) }, '⤴') : null),
+      this.mapSlot,
       h('div', { class: 'itin-summary' },
-        h('span', { class: 'itin-times' }, `${timeLabel(j.depMin)} → ${timeLabel(j.arrMin)}`),
-        h('span', { class: 'itin-dur' }, duration(j.arrMin - j.depMin)),
+        h('div', { class: 'itin-summary-top' },
+          h('span', { class: 'itin-times' }, `${timeLabel(j.depMin)} → ${timeLabel(j.arrMin)}`),
+          h('span', { class: 'itin-dur' }, duration(j.arrMin - j.depMin))),
+        this.timeline(j),
         h('small', {}, j.transfers === 0 ? 'Direct' : `${j.transfers} correspondance${j.transfers > 1 ? 's' : ''}`,
           walkDist(j) >= 50 ? ` · 🚶 ${distLabel(walkDist(j))}` : '', ' · horaires théoriques')),
-      this.timeline(j),
-      start,
-      h('ol', { class: 'itin-steps' },
-        h('li', { class: 'itin-step itin-step-end' }, h('span', { class: 'itin-step-time' }, fmtTime(j.depMin)), h('div', {}, h('strong', {}, fromLabel))),
-        steps,
-        h('li', { class: 'itin-step itin-step-end itin-step-dest' }, h('span', { class: 'itin-step-time' }, fmtTime(j.arrMin)), h('div', {}, h('strong', {}, toLabel)))),
+      h('ol', { class: 'itin-trip' }, steps),
+      h('div', { class: 'itin-start-wrap' }, start),
     );
     this.body.scrollTop = 0;
-    this.drawOnMap(j, { fit: true });
+    if (this.mapSlot) this.showMap(j, { fit: true, into: this.mapSlot }).catch(() => {});
+    else this.drawOnMap(j, { fit: true });
   }
 
   backToResults() {
@@ -573,15 +578,21 @@ class ItineraryView {
     if (this.lastRender) this.renderResults(...this.lastRender);
   }
 
-  // Affiche la carte au-dessus de l'écran (une seule à la fois).
-  async showMap(j, { fit = true } = {}) {
+  // Affiche la carte (une seule à la fois) : au-dessus de l'écran, ou dans `into` (détail du trajet).
+  async showMap(j, { fit = true, into = null } = {}) {
     this.removeMap();
     await this.ctx.showMap?.();
+    const holder = this.c.querySelector(':scope > .itin-map');
+    if (into && holder) {
+      if (!into.isConnected) { holder.remove(); return; }
+      into.append(holder);
+    }
+    this.ctx.map?.resize();
     await this.drawOnMap(j, { fit });
   }
 
   removeMap() {
-    this.c.querySelectorAll(':scope > .itin-map').forEach((el) => el.remove());
+    this.c.querySelectorAll('.itin-map').forEach((el) => el.remove());
   }
 
   share(j) {
