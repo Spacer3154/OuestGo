@@ -14,9 +14,10 @@ import { lineData, nextPassages, estimateVehicles, vehicleCoord, hhmm } from './
 import { checkForUpdate } from './update.js';
 import { loadAlerts, alertsForRoute, hasAlertsSource, closedStops, isStopClosed } from './alerts.js';
 import { liveVehicles, hasLiveVehicles, placeLive, liveDepartures, hasLiveDepartures } from './realtime.js';
+import { presenceSupported, isPresenceEnabled, setPresenceEnabled, setBrowsing } from './presence.js';
 import { h, icon, badge, badges, waitLabel, isMajorType, isTramType } from './ui.js';
 
-const VERSION = '0.2.10';
+const VERSION = '0.2.11';
 
 // replaceChildren/append affichent « null » pour un enfant absent : on ignore null, undefined et false.
 for (const proto of [Element.prototype, DocumentFragment.prototype]) {
@@ -102,6 +103,19 @@ const routes = [
   [/^a-propos$/, renderAbout],
 ];
 
+// Statut Discord hors guidage (précisé ensuite par les fiches arrêt et ligne).
+const BROWSING = [
+  [/^$/, 'Sur l\'accueil'],
+  [/^horaires/, 'Consulte les horaires'],
+  [/^arret\//, 'Consulte un arrêt'],
+  [/^ligne\//, 'Consulte une ligne'],
+  [/^reseau\//, 'Explore un réseau'],
+  [/^carte$/, 'Regarde la carte des transports'],
+  [/^favoris$/, 'Consulte ses favoris'],
+  [/^itineraire$/, 'Prépare un itinéraire'],
+  [/^reseaux$/, 'Parcourt les réseaux'],
+];
+
 export const go = (path, { replace = false } = {}) => {
   const url = `#/${path}`;
   if (replace) location.replace(url);
@@ -127,6 +141,7 @@ async function router() {
   for (const [re, fn] of routes) {
     const m = path.match(re);
     if (!m) continue;
+    setBrowsing(BROWSING.find(([r]) => r.test(path))?.[1] || 'Dans WestGo');
     try {
       await fn(...m.slice(1).map((x) => (x == null ? x : decodeURIComponent(x))), query, () => seq === renderSeq);
     } catch (e) {
@@ -587,6 +602,7 @@ async function renderStop(netId, stopId, _query, alive) {
     favBtn.setAttribute('aria-pressed', String(isFav));
     toast(isFav ? 'Ajouté aux favoris' : 'Retiré des favoris');
   };
+  setBrowsing(`Arrêt ${place.name}`, `Prochains départs${nets.loaded.get(netId)?.name ? ` · ${nets.loaded.get(netId).name}` : ''}`);
   header({
     titleNode: h('div', h('h1', `Arrêt ${place.name}`), placeSubtitle(place, 'div.appbar-sub')),
     back: true,
@@ -682,6 +698,7 @@ async function renderLine(netId, routeId, tab = 'ligne', query, alive) {
   if (!route) { view.replaceChildren(h('p.empty', 'Ligne introuvable.')); return; }
   const data = await lineData(net, routeId);
   if (!alive()) return;
+  setBrowsing(`Ligne ${route.short_name || route.long_name || ''} · ${net.name}`, route.long_name && route.short_name ? route.long_name : 'WestGo, transports du Grand Ouest');
   // Info trafic : on attend au plus 2,5 s pour afficher la pastille de l'onglet
   const lineStopIds = [...new Set(data.directions.flatMap((d) => d.stops.flatMap((s) => s.stop_ids || [])))];
   const alertsP = loadAlerts(net).then((all) => alertsForRoute(all, route, lineStopIds));
@@ -1723,6 +1740,16 @@ function renderAbout() {
     h('p', 'Carte : © OpenStreetMap contributors, OpenFreeMap, MapLibre.'),
     h('p.small.muted', 'Les horaires affichés sont théoriques. Les positions des véhicules sont estimées à partir de ces horaires.'),
   ));
+  if (presenceSupported()) {
+    const box = h('input', { type: 'checkbox' });
+    isPresenceEnabled().then((on) => { box.checked = on; });
+    box.addEventListener('change', () => setPresenceEnabled(box.checked));
+    $('view').append(h('div.prose',
+      h('h2', 'Statut Discord'),
+      h('label', box, ' Afficher mon activité WestGo (page consultée, trajet en guidage) dans mon statut Discord'),
+      h('p.small.muted', 'Passe par l\'application Discord installée sur ce téléphone. Aucun identifiant n\'est demandé.'),
+    ));
+  }
 }
 
 // ---------- Hors-ligne, retour Android ----------

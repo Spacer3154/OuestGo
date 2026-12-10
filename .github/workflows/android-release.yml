@@ -75,6 +75,18 @@ jobs:
           npm ci
           npx cap sync android
 
+      - name: SDK Discord (si le secret existe)
+        env:
+          DISCORD_SDK_KEY: ${{ secrets.DISCORD_SDK_KEY }}
+        run: |
+          if [ -n "$DISCORD_SDK_KEY" ]; then
+            cd android/app/discord
+            openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in sdk.tar.xz.enc -pass env:DISCORD_SDK_KEY | tar -xJ
+            ls sdk/jni/*/
+          else
+            echo "::notice::Pas de secret DISCORD_SDK_KEY : APK sans statut Discord."
+          fi
+
       - name: Keystore (si les secrets existent)
         id: ks
         env:

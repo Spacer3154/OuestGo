@@ -1,2 +1,5 @@
 /build/*
 !/build/.npmkeep
+# SDK Discord déchiffré (jamais commité, licence Discord)
+/discord/sdk/
+/.cxx/
