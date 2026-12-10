@@ -610,12 +610,17 @@ def rss_candidates(page_url: str, html: bytes, limit_scripts: int = 6) -> list[s
     from urllib.parse import urljoin
     text = html.decode("utf-8", "replace")
     found: list[str] = []
-    srcs = re.findall(r'<script[^>]+src="([^"]+)"', text)[:limit_scripts]
+    srcs = re.findall(r"""<script[^>]*?\ssrc=["']?([^"'\s>]+)""", text, re.I)[:limit_scripts]
+    print(f"RSS {page_url} : scripts de l'appli : {srcs}", file=sys.stderr)
     for src in srcs:
         try:
             js = _get(urljoin(page_url, src), BROWSER_UA, "*/*").decode("utf-8", "replace")
-        except Exception:
+        except Exception as e:
+            print(f"  script {src} : {str(e)[:100]}", file=sys.stderr)
             continue
+        hits = [m.start() for m in re.finditer(r"rss", js, re.I)][:8]
+        print(f"  script {src} : {len(js)} car., « rss » x{len(hits)} : "
+              f"{[js[max(0, i - 80):i + 80] for i in hits]}", file=sys.stderr)
         for lit in re.findall(r"[\"'`]([^\"'`\s<>]{0,160}rss[^\"'`\s<>]{0,160})[\"'`]", js, re.I):
             if "/" in lit and lit not in found:
                 found.append(lit)
@@ -635,6 +640,8 @@ def fetch_rss(url: str) -> bytes:
             continue
         if _is_feed(raw):
             return raw
+    if raw:
+        print(f"RSS {url} : page reçue ({len(raw)} octets) :\n{raw[:12000].decode('utf-8', 'replace')}", file=sys.stderr)
     cands = rss_candidates(url, raw)
     print(f"RSS {url} : coquille HTML ; adresses « rss » trouvées dans les scripts : {cands[:25]}", file=sys.stderr)
     for c in cands[:12]:
