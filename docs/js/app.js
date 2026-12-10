@@ -1,6 +1,6 @@
 // WestGo : application à écrans (accueil, horaires, fiches arrêt et ligne, carte, favoris…).
 // Tous les réseaux sont fusionnés : on charge ceux autour de l'utilisateur ou de la carte.
-import { loadCalendar, loadDepartures } from './data.js';
+import { loadCalendar, loadDepartures, loadFile } from './data.js';
 import {
   nets, initNetworks, ensure, onNetworkLoaded, loadNear, loadAll, allLoaded, networksAt, networksInBounds,
   nearbyPlaces, searchPlaces, areaName, communeOf, searchStops, searchLines, placeFor, placeRoutes, distance, formatDistance,
@@ -13,9 +13,10 @@ import { nextDepartures } from './schedule.js';
 import { lineData, nextPassages, estimateVehicles, vehicleCoord, hhmm } from './lines.js';
 import { checkForUpdate } from './update.js';
 import { loadAlerts, alertsForRoute, hasAlertsSource } from './alerts.js';
+import { liveVehicles, hasLiveVehicles, placeLive } from './realtime.js';
 import { h, icon, badge, badges, waitLabel, isMajorType, isTramType } from './ui.js';
 
-const VERSION = '0.2.3';
+const VERSION = '0.2.5';
 
 // replaceChildren/append affichent « null » pour un enfant absent : on ignore null, undefined et false.
 for (const proto of [Element.prototype, DocumentFragment.prototype]) {
@@ -557,6 +558,7 @@ async function renderStop(netId, stopId, _query, alive) {
 
 // ---------- Fiche ligne ----------
 async function renderLine(netId, routeId, tab = 'ligne', query, alive) {
+  if (tab === 'vehicules') tab = 'ligne'; // ancien onglet, fusionné dans « Ligne »
   header({ title: 'Ligne', back: true });
   const view = $('view');
   view.append(spinner());
@@ -590,7 +592,6 @@ async function renderLine(netId, routeId, tab = 'ligne', query, alive) {
     tabs: [
       { path: `${base}${qs}`, label: 'Ligne', active: tab === 'ligne' },
       { path: `${base}/plan${qs}`, label: 'Plan', active: tab === 'plan' },
-      { path: `${base}/vehicules${qs}`, label: 'Véhicules', active: tab === 'vehicules' },
       { path: `${base}/info${qs}`, label: 'Info trafic', active: tab === 'info', dot: alerts?.some((a) => a.current) },
     ],
   });
@@ -605,11 +606,15 @@ async function renderLine(netId, routeId, tab = 'ligne', query, alive) {
   const wanted = query.get('dir') || sessionStorage.getItem(`dir:${netId}:${routeId}`);
   let di = Math.max(0, data.directions.findIndex((d) => d.headsign === wanted));
   const highlight = query.get('arret');
+  const live = hasLiveVehicles(net);
+  const fleet = await loadFleet(net);
+  if (!alive()) return;
 
   const dirBar = h('div.dirbar');
   const body = h('div.line-body');
   view.replaceChildren(dirBar, body);
   view.classList.toggle('with-map', tab === 'plan');
+  const cd = countdown(live ? 10 : 15, () => refresh());
 
   const drawDir = () => {
     const d = data.directions[di];
@@ -617,35 +622,94 @@ async function renderLine(netId, routeId, tab = 'ligne', query, alive) {
       ? h('select.dir-select', { 'aria-label': 'Direction', onchange: (e) => { di = +e.target.value; changed(); } },
         data.directions.map((x, i) => h('option', { value: i, selected: i === di }, x.headsign)))
       : null;
-    dirBar.replaceChildren(...[
+    dirBar.replaceChildren(
       badge(route),
       h('div.dir-main', h('div.small.muted', 'Direction'), select || h('div.dir-name', '→ ', d.headsign)),
+      cd.el,
       data.directions.length > 1 ? actionBtn('swap', 'Changer de direction', () => { di = (di + 1) % data.directions.length; changed(); }) : null,
-    ].filter(Boolean));
-  };
-  const changed = () => {
-    sessionStorage.setItem(`dir:${netId}:${routeId}`, data.directions[di].headsign);
-    drawDir();
-    drawBody();
+    );
   };
 
-  let timer = null;
-  const drawBody = () => {
-    clearInterval(timer);
+  // Véhicules : temps réel si le réseau le publie (et que la lecture réussit), sinon estimation horaire.
+  let state = { vs: [], all: [], live: false };
+  const loadVehicles = async () => {
     const d = data.directions[di];
-    if (tab === 'plan') {
-      drawLineMap(body, net, route, d, data);
-      timer = setInterval(() => drawLineMap(body, net, route, d, data, { refresh: true }), 20_000);
-    } else {
-      const draw = () => drawStopsList(body, net, route, d, data, { vehicles: tab === 'vehicules', highlight });
-      draw();
-      timer = setInterval(draw, 20_000);
-    }
+    const list = live ? await liveVehicles(net, routeId).catch(() => null) : null;
+    if (list) return { vs: placeLive(list, data.directions, di), all: list, live: true };
+    const vs = data.tt ? estimateVehicles(data.tt, d) : [];
+    return { vs, all: vs.map((v) => ({ coord: vehicleCoord(d, v), id: `est-${v.departed}-${v.at}` })), live: false };
   };
-  app.cleanup.push(() => clearInterval(timer));
+
+  let first = true;
+  const draw = () => {
+    const d = data.directions[di];
+    if (tab === 'plan') drawLineMap(body, net, route, d, data, state, { refresh: !first });
+    else {
+      const sc = view.scrollTop;
+      drawStopsList(body, net, route, d, data, { ...state, fleet, highlight });
+      view.scrollTop = sc; // l'actualisation ne doit pas faire sauter la liste
+    }
+    first = false;
+  };
+  const refresh = async () => {
+    const dirAtStart = di;
+    const next = await loadVehicles();
+    if (!alive() || dirAtStart !== di) return;
+    state = next;
+    draw();
+  };
+  const changed = async () => {
+    sessionStorage.setItem(`dir:${netId}:${routeId}`, data.directions[di].headsign);
+    first = true;
+    drawDir();
+    draw();
+    await refresh();
+    cd.restart();
+  };
+  app.cleanup.push(() => cd.stop());
   drawDir();
-  drawBody();
+  draw();
+  await refresh();
+  cd.restart();
   if (highlight && tab !== 'plan') body.querySelector('.stop.hl')?.scrollIntoView({ block: 'center' });
+}
+
+// Compte à rebours circulaire avant la prochaine actualisation.
+function countdown(seconds, onDone) {
+  const R = 15;
+  const C = 2 * Math.PI * R;
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 36 36');
+  svg.setAttribute('class', 'cd-ring');
+  const mk = (cls) => { const c = document.createElementNS(NS, 'circle'); c.setAttribute('cx', 18); c.setAttribute('cy', 18); c.setAttribute('r', R); c.setAttribute('class', cls); svg.append(c); return c; };
+  mk('cd-track');
+  const arc = mk('cd-arc');
+  arc.style.strokeDasharray = `${C}`;
+  const num = h('span.cd-num');
+  const el = h('button.cd', { type: 'button', title: 'Actualiser maintenant', 'aria-label': 'Actualiser maintenant', onclick: () => { left = 0; tick(); } }, svg, num);
+  let left = seconds;
+  let timer = null;
+  let busy = false;
+  const paint = () => {
+    num.textContent = busy ? '…' : String(left);
+    arc.style.strokeDashoffset = `${C * (1 - left / seconds)}`;
+  };
+  const tick = async () => {
+    if (busy) return;
+    if (left > 0) left--;
+    if (left === 0) {
+      busy = true;
+      paint();
+      try { await onDone(); } finally { busy = false; left = seconds; }
+    }
+    paint();
+  };
+  return {
+    el,
+    restart() { clearInterval(timer); left = seconds; paint(); timer = setInterval(tick, 1000); },
+    stop() { clearInterval(timer); },
+  };
 }
 
 async function renderAlerts(box, net, alertsP) {
@@ -677,41 +741,73 @@ async function renderAlerts(box, net, alertsP) {
   );
 }
 
-function drawStopsList(body, net, route, d, data, { vehicles = false, highlight = null }) {
+function vehicleName(v, fleet) {
+  const id = v.vehicle?.label || v.vehicle?.vid || v.vehicle?.id;
+  const info = id ? fleetInfo(fleet, v.vehicle) : null;
+  return { title: id ? `Véhicule ${id}` : 'Véhicule', info };
+}
+
+function fleetLine(info) {
+  if (!info) return null;
+  return h('div.veh-fleet', [info.model, info.length ? `${String(info.length).replace('.', ',')} m` : null, info.doors ? `${info.doors} portes` : null].filter(Boolean).join(' · '));
+}
+
+function drawStopsList(body, net, route, d, data, { vs = [], live = false, fleet = null, highlight = null }) {
   const now = new Date();
-  const nowMin = now.getHours() * 60 + now.getMinutes();
+  const nowMin = now.getHours() * 60 + now.getMinutes() + now.getSeconds() / 60;
   const passages = data.tt ? nextPassages(data.tt, d, now) : [];
-  const vs = vehicles && data.tt ? estimateVehicles(data.tt, d, now) : [];
   const color = route.color || '#2ec4b6';
   const items = [];
-  if (vehicles) {
-    items.push(h('li.vnote', icon('info', { size: 18 }), h('span', data.tt
-      ? `${vs.length} véhicule${vs.length > 1 ? 's' : ''} en circulation dans cette direction. Positions estimées d'après les horaires théoriques (pas de temps réel pour ce réseau).`
-      : 'Les courses de cette ligne ne sont pas encore disponibles : impossible d\'estimer la position des véhicules.')));
-  } else if (data.estimated) {
-    items.push(h('li.vnote', icon('info', { size: 18 }), h('span', 'Ordre des arrêts approximatif (données de courses indisponibles).')));
-  }
+  const n = vs.length;
+  items.push(h('li.vnote', icon(live ? 'bus' : 'info', { size: 18 }), h('span',
+    live ? `${n ? n : 'Aucun'} véhicule${n > 1 ? 's' : ''} en direct dans cette direction.`
+      : data.tt ? `${n ? n : 'Aucun'} véhicule${n > 1 ? 's' : ''} dans cette direction. Positions estimées d'après les horaires (pas de temps réel pour ce réseau).`
+        : 'Positions des véhicules indisponibles pour cette ligne.')));
+  if (data.estimated) items.push(h('li.vnote', icon('info', { size: 18 }), h('span', 'Ordre des arrêts approximatif (données de courses indisponibles).')));
   d.stops.forEach((s, i) => {
     const at = vs.filter((v) => v.at === i && !v.between);
     const after = vs.filter((v) => v.at === i && v.between);
     const others = (s.routes || []).filter((r) => r !== route.id).map((r) => net.routesById.get(r)).filter(Boolean);
     const p = passages[i];
-    const pass = p != null ? waitLabel(p - nowMin, hhmm(p)) : '';
+    const pass = p != null ? waitLabel(Math.floor(p - Math.floor(nowMin)), hhmm(p)) : '';
     const cls = ['stop', i === 0 ? 'first' : '', i === d.stops.length - 1 ? 'last' : '', s.id === highlight ? 'hl' : '', at.length ? 'has-veh' : ''].filter(Boolean).join('.');
     items.push(h(`li.${cls}`, { style: { '--lc': color } },
       h('a.row', { href: `#/arret/${encodeURIComponent(net.id)}/${encodeURIComponent(s.id)}` },
         h('span.rail', h('span.dot')),
         h('div.row-main', h('div.row-title', s.name), others.length ? badges(others, 6) : null,
-          at.length ? h('div.veh-tag', icon('bus', { size: 16 }), at.length > 1 ? `${at.length} véhicules à l'arrêt` : 'Véhicule à l\'arrêt') : null),
-        vehicles ? null : h('span.wait', pass),
+          ...at.map((v) => { const vn = vehicleName(v, fleet); return h('div.veh-tag', icon('bus', { size: 16 }), h('span', live ? `${vn.title} à l'arrêt` : 'Véhicule à l\'arrêt', vn.info?.model ? h('span.veh-tag-sub', ` · ${vn.info.model}`) : null)); })),
+        h('span.wait', pass),
         icon('chevron', { cls: 'chev' }),
       )));
     if (after.length && i < d.stops.length - 1) {
-      items.push(h('li.veh-between', { style: { '--lc': color } }, h('span.rail', h('span.veh-ico', icon('bus', { size: 16 }))),
-        h('span', after.map((v) => `Entre ${s.name} et ${d.stops[v.next]?.name} · arrivée ${waitLabel(Math.round(v.arrive - nowMin), hhmm(v.arrive))}`).join(' ; '))));
+      for (const v of after) {
+        const vn = vehicleName(v, fleet);
+        const eta = !live && v.arrive != null ? `arrivée ${waitLabel(Math.max(0, Math.round(v.arrive - nowMin)), hhmm(Math.round(v.arrive)))}` : null;
+        items.push(h('li.veh-between', { style: { '--lc': color } },
+          h('span.rail', h('span.veh-ico', icon('bus', { size: 16 }))),
+          h('div.veh-box',
+            h('div.veh-box-title', live ? vn.title : 'Véhicule (estimé)'),
+            h('div.small', `Entre ${s.name} et ${d.stops[v.next]?.name || ''}`),
+            eta ? h('div.small.muted', eta) : null,
+            fleetLine(vn.info),
+            h('div.veh-progress', h('span', { style: { width: `${Math.round((v.frac || 0) * 100)}%` } })),
+          )));
+      }
     }
   });
   body.replaceChildren(h('ul.list.stops', items));
+}
+
+// ---------- Parc de véhicules (optionnel) ----------
+// network.files.fleet : {"vehicles": {"<numéro de parc ou id GTFS-RT>": {"model","length","doors"}}}
+async function loadFleet(net) {
+  if (!net.files?.fleet) return null;
+  try { return (await loadFile(net.files.fleet))?.vehicles || null; } catch { return null; }
+}
+
+function fleetInfo(fleet, v) {
+  if (!fleet || !v) return null;
+  return fleet[v.label] || fleet[v.vid] || fleet[v.id] || null;
 }
 
 // ---------- Carte ----------
@@ -892,6 +988,7 @@ function hideStops(map) {
 }
 
 function parkMap() {
+  cancelAnimationFrame(vehAnim);
   const el = getMapEl();
   if (el.parentElement !== $('map-park')) $('map-park').append(el);
   const map = app.map;
@@ -955,32 +1052,57 @@ function onMapStop(netId, stopId) {
   );
 }
 
-async function drawLineMap(body, net, route, d, data, { refresh = false } = {}) {
+async function drawLineMap(body, net, route, d, data, state, { refresh = false } = {}) {
   if (!refresh) {
     const holder = h('div.map-holder');
-    body.replaceChildren(holder, h('p.map-foot.small', data.tt ? 'Véhicules : positions estimées d\'après les horaires théoriques' : 'Tracé approximatif'));
+    body.replaceChildren(holder, h('p.map-foot.small', state.live ? 'Véhicules en direct' : data.tt ? 'Véhicules : positions estimées d\'après les horaires théoriques' : 'Tracé approximatif'));
     showMapIn(holder);
+  } else {
+    const foot = body.querySelector('.map-foot');
+    if (foot) foot.textContent = state.live ? 'Véhicules en direct' : 'Véhicules : positions estimées d\'après les horaires théoriques';
   }
   const map = await ensureMap();
-  map.resize();
   const color = route.color || '#2ec4b6';
-  map.getSource('line').setData({ type: 'Feature', geometry: { type: 'LineString', coordinates: d.coords }, properties: { color } });
-  map.getSource('line-stops').setData({
-    type: 'FeatureCollection',
-    features: d.stops.map((s, i) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [s.lon, s.lat] }, properties: { id: s.id, net: net.id, name: s.name, color, end: i === 0 || i === d.stops.length - 1 } })),
-  });
-  const vs = data.tt ? estimateVehicles(data.tt, d) : [];
-  map.getSource('vehicles').setData({
-    type: 'FeatureCollection',
-    features: vs.map((v) => vehicleCoord(d, v)).filter(Boolean).map((c) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: c }, properties: { color } })),
-  });
-  map.setLayoutProperty('stops', 'visibility', 'none');
-  if (map.getLayer('stops-label')) map.setLayoutProperty('stops-label', 'visibility', 'none');
   if (!refresh) {
+    map.resize();
+    map.getSource('line').setData({ type: 'Feature', geometry: { type: 'LineString', coordinates: d.coords }, properties: { color } });
+    map.getSource('line-stops').setData({
+      type: 'FeatureCollection',
+      features: d.stops.map((s, i) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [s.lon, s.lat] }, properties: { id: s.id, net: net.id, name: s.name, color, end: i === 0 || i === d.stops.length - 1 } })),
+    });
+    hideStops(map);
+    // On cadre la ligne une seule fois : les actualisations ne touchent pas au zoom de l'utilisateur.
     const lons = d.coords.map((c) => c[0]);
     const lats = d.coords.map((c) => c[1]);
     map.fitBounds([[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]], { padding: 40, duration: 0, maxZoom: 16 });
   }
+  const targets = state.live
+    ? state.all.map((v) => ({ id: v.id, coord: [v.lon, v.lat], label: v.label || '' }))
+    : state.all.filter((v) => v.coord).map((v) => ({ id: v.id, coord: v.coord, label: '' }));
+  animateVehicles(map, targets, color, { jump: !refresh });
+}
+
+// Déplace les véhicules en douceur de leur ancienne position à la nouvelle (sans toucher à la vue).
+const vehPos = new Map();
+let vehAnim = null;
+function animateVehicles(map, targets, color, { jump = false } = {}) {
+  cancelAnimationFrame(vehAnim);
+  const from = new Map(targets.map((t) => [t.id, (!jump && vehPos.get(t.id)) || t.coord]));
+  const t0 = performance.now();
+  const D = 1200;
+  const frame = (t) => {
+    const k = Math.min(1, (t - t0) / D);
+    const e = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
+    const feats = targets.map((v) => {
+      const a = from.get(v.id);
+      const c = [a[0] + (v.coord[0] - a[0]) * e, a[1] + (v.coord[1] - a[1]) * e];
+      vehPos.set(v.id, c);
+      return { type: 'Feature', geometry: { type: 'Point', coordinates: c }, properties: { color, label: v.label } };
+    });
+    map.getSource('vehicles')?.setData({ type: 'FeatureCollection', features: feats });
+    if (k < 1) vehAnim = requestAnimationFrame(frame);
+  };
+  vehAnim = requestAnimationFrame(frame);
 }
 
 // ---------- Favoris ----------

@@ -2,28 +2,42 @@
 // Sources, par ordre de préférence (déclarées dans networks.json par le pipeline) :
 //  - network.files.alerts : relais JSON {"generated_at", "alerts":[{"id","routes":[route_id…],"stops":[…],
 //      "title","text","url","start","end"}]} (start/end en secondes Unix, optionnels) ;
+//  - network.realtime.alerts_json : même format (+ cause, effect), URL absolue relayée par le pipeline
+//      toutes les ~10 min, CORS ouvert (couvre aussi les réseaux dont le flux n'a pas de CORS) ;
 //  - network.realtime.alerts : flux GTFS-RT ServiceAlerts (protobuf), lu directement si le serveur autorise le CORS.
 import { loadFile } from './data.js';
 
 const TTL = 2 * 60 * 1000; // on relit au plus toutes les 2 minutes
 const cache = new Map(); // network id -> { at, promise }
 
-export const hasAlertsSource = (net) => !!(net?.files?.alerts || net?.realtime?.alerts);
+// Un flux sans en-tête CORS (realtime.cors.alerts === false) n'est pas lisible depuis l'app.
+const directAlerts = (net) => (net?.realtime?.alerts && net.realtime.cors?.alerts !== false ? net.realtime.alerts : null);
+export const hasAlertsSource = (net) => !!(net?.realtime?.alerts_json || net?.files?.alerts || directAlerts(net));
 
 export function loadAlerts(net) {
   if (!hasAlertsSource(net)) return Promise.resolve(null);
   const hit = cache.get(net.id);
   if (hit && Date.now() - hit.at < TTL) return hit.promise;
   const promise = (async () => {
+    const relay = net.realtime?.alerts_json;
+    if (relay) {
+      try {
+        const res = await fetch(`${relay}${relay.includes('?') ? '&' : '?'}t=${Math.floor(Date.now() / TTL)}`, { cache: 'no-store' });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return normalizeList((await res.json())?.alerts || []);
+      } catch (e) {
+        if (!net.files?.alerts && !directAlerts(net)) throw e;
+      }
+    }
     if (net.files?.alerts) {
       try {
         const data = await loadFile(`${net.files.alerts}?t=${Math.floor(Date.now() / TTL)}`);
         return normalizeList(data?.alerts || []);
       } catch {
-        if (!net.realtime?.alerts) throw new Error('indisponible');
+        if (!directAlerts(net)) throw new Error('indisponible');
       }
     }
-    const res = await fetch(net.realtime.alerts, { cache: 'no-store' });
+    const res = await fetch(directAlerts(net), { cache: 'no-store' });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return normalizeList(decodeAlerts(new Uint8Array(await res.arrayBuffer())));
   })();
