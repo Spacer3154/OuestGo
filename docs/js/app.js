@@ -16,7 +16,7 @@ import { loadAlerts, alertsForRoute, hasAlertsSource, closedStops, isStopClosed 
 import { liveVehicles, hasLiveVehicles, placeLive } from './realtime.js';
 import { h, icon, badge, badges, waitLabel, isMajorType, isTramType } from './ui.js';
 
-const VERSION = '0.2.7';
+const VERSION = '0.2.8';
 
 // replaceChildren/append affichent « null » pour un enfant absent : on ignore null, undefined et false.
 for (const proto of [Element.prototype, DocumentFragment.prototype]) {
@@ -576,7 +576,7 @@ async function renderLine(netId, routeId, tab = 'ligne', query, alive) {
   // arrêts non desservis et arrêts provisoires de cette ligne (d'après l'Info trafic)
   const allAlerts = alerts === undefined ? null : await loadAlerts(net).catch(() => null);
   const disruption = {
-    closed: closedStops(allAlerts),
+    closed: closedStops(allAlerts, net),
     temps: (allAlerts?.temporaryStops || []).filter((t) => !t.routes?.length || t.routes.includes(routeId)),
   };
 
@@ -632,6 +632,7 @@ async function renderLine(netId, routeId, tab = 'ligne', query, alive) {
     dirBar.replaceChildren(
       badge(route),
       h('div.dir-main', h('div.small.muted', 'Direction'), select || h('div.dir-name', '→ ', d.headsign)),
+      actionBtn('refresh', 'Actualiser maintenant', () => cd.now()),
       cd.el,
       data.directions.length > 1 ? actionBtn('swap', 'Changer de direction', () => { di = (di + 1) % data.directions.length; changed(); }) : null,
     );
@@ -715,6 +716,7 @@ function countdown(seconds, onDone) {
   return {
     el,
     restart() { clearInterval(timer); left = seconds; paint(); timer = setInterval(tick, 1000); },
+    now() { left = 0; tick(); },
     stop() { clearInterval(timer); },
   };
 }
@@ -1139,7 +1141,7 @@ function refreshDisruptions() {
     const entry = { at: Date.now(), closed: cur?.closed || null, temps: cur?.temps || [], net };
     disruptions.set(net.id, entry);
     loadAlerts(net).then((list) => {
-      entry.closed = closedStops(list);
+      entry.closed = closedStops(list, net);
       entry.temps = list?.temporaryStops || [];
       if (entry.closed.size || entry.temps.length || cur?.closed?.size || cur?.temps?.length) {
         refreshStopsSource();

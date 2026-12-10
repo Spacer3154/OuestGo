@@ -5,7 +5,7 @@
 //  - network.realtime.alerts_json : même format (+ cause, effect), URL absolue relayée par le pipeline
 //      toutes les ~10 min, CORS ouvert (couvre aussi les réseaux dont le flux n'a pas de CORS) ;
 //  - network.realtime.alerts : flux GTFS-RT ServiceAlerts (protobuf), lu directement si le serveur autorise le CORS.
-import { loadFile } from './data.js';
+import { loadFile, normalize } from './data.js';
 
 const TTL = 2 * 60 * 1000; // on relit au plus toutes les 2 minutes
 const cache = new Map(); // network id -> { at, promise }
@@ -59,8 +59,29 @@ const CLOSED_TEXT = /non[ -]desservi|n(?:e |')(?:sera|seront|est|sont) (?:plus |
 const closes = (a) => a.current && (a.effect === 'NO_SERVICE' || a.effect === 'STOP_MOVED'
   || ((a.effect === 'DETOUR' || a.effect === 'MODIFIED_SERVICE' || a.effect === 'REDUCED_SERVICE' || !a.effect) && CLOSED_TEXT.test(`${a.title} ${a.text}`)));
 
+// Beaucoup de réseaux ne citent les arrêts fermés que dans le texte :
+// « Les arrêts Kerbonne, Cosmao Prétôt et Castel an Daol ne sont pas desservis », « L'arrêt Duquesne n'est pas desservi ».
+const NAMES_RE = /arr[êe]ts?\s*:?\s+(.+?)\s+(?:ne\s+(?:sont|sera|seront|est)\s+(?:plus\s+|pas\s+)?desservi|n'(?:est|sera)\s+(?:plus\s+|pas\s+)?desservi|non[ -]desservis?|(?:sont|est|seront|sera)\s+(?:supprim|ferm|report|d[ée]plac))/gi;
+const key = (x) => normalize(x).replace(/[^a-z0-9]+/g, ' ').trim();
+export function stopNamesInText(text) {
+  const out = [];
+  for (const line of String(text || '').split(/\n|\.\s/)) {
+    for (const m of line.matchAll(NAMES_RE)) {
+      m[1].replace(/\(.*?\)/g, '').split(/\s*,\s*|\s+et\s+/).map((n) => n.replace(/^(?:l'|le |la |les )/i, '').trim()).filter((n) => n.length > 1).forEach((n) => out.push(n));
+    }
+  }
+  return out;
+}
+
+function stopsByName(net, names, routes) {
+  if (!net?.stops || !names.length) return [];
+  const wanted = new Set(names.map(key));
+  return net.stops.filter((st) => wanted.has(key(st.name)) && (!routes.length || (st.routes || []).some((r) => routes.includes(r))));
+}
+
 // stop_id -> Set(route_id) des lignes qui ne le desservent plus, ou '*' pour toutes.
-export function closedStops(alerts) {
+// net (facultatif) permet de retrouver les arrêts cités seulement dans le texte de l'alerte.
+export function closedStops(alerts, net = null) {
   const out = new Map();
   const add = (stop, route) => {
     if (route == null) { out.set(stop, '*'); return; }
@@ -70,7 +91,12 @@ export function closedStops(alerts) {
   };
   for (const a of alerts || []) {
     if (!closes(a)) continue;
-    const pairs = a.entities?.length ? a.entities.filter((e) => e.stop) : a.stops.map((stop) => ({ stop, route: null }));
+    let pairs = a.entities?.length ? a.entities.filter((e) => e.stop) : a.stops.map((stop) => ({ stop, route: null }));
+    if (!pairs.length && net) {
+      const routes = a.entities?.length ? a.entities.filter((e) => e.route).map((e) => e.route) : a.routes;
+      pairs = stopsByName(net, stopNamesInText(`${a.title}\n${a.text}`), routes)
+        .flatMap((st) => (st.stop_ids || [st.id]).map((stop) => ({ stop, route: null })));
+    }
     // lignes citées seules dans l'alerte : un arrêt cité seul est fermé pour ces lignes-là
     const lineOnly = a.entities?.length ? a.entities.filter((e) => e.route && !e.stop).map((e) => e.route) : a.routes;
     for (const e of pairs) {
