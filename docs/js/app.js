@@ -15,6 +15,7 @@ import { checkForUpdate } from './update.js';
 import { loadAlerts, alertsForRoute, hasAlertsSource, closedStops, isStopClosed } from './alerts.js';
 import { liveVehicles, hasLiveVehicles, placeLive, liveDepartures, hasLiveDepartures } from './realtime.js';
 import { presenceSupported, isPresenceEnabled, setPresenceEnabled, setBrowsing } from './presence.js';
+import { networkLogo } from './logos.js';
 import { h, icon, badge, badges, waitLabel, isMajorType, isTramType, setDisruptedRoutes } from './ui.js';
 
 const VERSION = '0.2.11';
@@ -528,7 +529,7 @@ async function renderLinesTab(view, _query, alive) {
 function networkSection(net, open) {
   const list = h('ul.list', net.routes.map((r) => lineRow(net, r)));
   return h('details.netsec', { open },
-    h('summary', h('span.netsec-name', net.name), h('span.small.muted', `${net.city ? `${net.city} · ` : ''}${net.routes.length} lignes`)),
+    h('summary', netAvatar(net, true), h('span.netsec-name', net.name), h('span.small.muted', `${net.city ? `${net.city} · ` : ''}${net.routes.length} lignes`)),
     list);
 }
 
@@ -1680,12 +1681,20 @@ const REGIONS = { bretagne: 'Bretagne', normandie: 'Normandie', 'pays-de-la-loir
 const hasRealtime = (n) => !!(n.realtime?.vehicles || n.realtime?.trip_updates);
 const hasTraffic = (n) => !!(n.realtime?.alerts_json || n.realtime?.alerts || n.files?.alerts);
 
-function netAvatar(n) {
+// Logo officiel du réseau (docs/img/networks/, voir js/logos.js), sinon pastille aux initiales.
+function netAvatar(n, small = false) {
   const letters = (n.name || '?').replace(/[^\p{L}\p{N} ]/gu, '').split(/\s+/).filter(Boolean);
   const txt = (letters.length > 1 ? letters[0][0] + letters[1][0] : (letters[0] || '?').slice(0, 2)).toUpperCase();
   let hash = 0;
   for (const ch of n.id) hash = (hash * 31 + ch.charCodeAt(0)) % 360;
-  return h('span.net-avatar', { style: { background: `hsl(${hash} 55% 38%)` } }, txt);
+  const cls = small ? 'span.net-avatar.net-avatar-sm' : 'span.net-avatar';
+  const initials = () => h(cls, { style: { background: `hsl(${hash} 55% 38%)` } }, txt);
+  const logo = networkLogo(n.id);
+  if (!logo) return initials();
+  const img = h('img', { src: logo.src, alt: '', loading: 'lazy', decoding: 'async' });
+  const el = h(`${cls}.net-logo`, { title: n.name, style: logo.bg ? { background: logo.bg } : null }, img);
+  img.addEventListener('error', () => el.replaceWith(initials()), { once: true });
+  return el;
 }
 
 function netRow(n) {
