@@ -85,6 +85,12 @@ GitHub Pages les sert compressés (gzip), le poids réel transféré est environ
   GTFS non desservis, `start` / `end` = premier et dernier jour concerné (heure de Paris), `alert_id` =
   alerte liée ou `null`. `routes` est vide quand le flux ne cite que des courses : le déduire au besoin.
   `cause` / `effect` : valeurs GTFS-RT (`DETOUR`, `NO_SERVICE`, `STRIKE`, `WEATHER`…) ou `null`.
+  Autre source possible : un **flux RSS public** du réseau (`[rss.<id>]`, ex. Astuce
+  `https://www.myastuce.fr/fr/rss/rss-feed/disruptions`), lignes rattachées comme pour le scraping.
+  **Arrêts non desservis cités seulement dans le texte** (« Arrêts non desservis : A et B »,
+  « L'arrêt "COMMUNE - Nom" ne sera pas desservi », « Arrêts de A à B non desservis ») : le relais les
+  retrouve dans `stops.json` (et, pour une plage, dans l'ordre des arrêts de `timetable.json`) et les
+  ajoute à `entities` / `stops` ; `closed_from_text` liste alors les noms d'arrêts retenus.
 
 - `center`, `bbox` : ordre **[lon, lat]** (convention MapLibre / GeoJSON).
 - `feed_start` / `feed_end` : validité du GTFS source. Si `feed_end` est dépassée, afficher un avertissement.

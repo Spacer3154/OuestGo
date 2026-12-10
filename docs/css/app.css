@@ -152,6 +152,13 @@ h1, h2 { margin: 0; }
 .badge-big { min-width: 44px; height: 38px; font-size: 1.1rem; border-radius: 9px; }
 .badge-rail { border-radius: 4px; }
 .badge-more { background: var(--bg-2); color: var(--muted); }
+/* ligne perturbée : pastille orange en bas à droite (comme l'onglet Info trafic) */
+.badge-alert { position: relative; }
+.badge-alert::after {
+  content: ''; position: absolute; right: -4px; bottom: -4px; width: 10px; height: 10px; border-radius: 50%;
+  background: var(--amber); box-shadow: 0 0 0 2px var(--bg);
+}
+.badge-big.badge-alert::after { width: 13px; height: 13px; right: -5px; bottom: -5px; }
 .fab {
   position: fixed; right: 16px; bottom: calc(20px + env(safe-area-inset-bottom)); z-index: 5;
   display: flex; align-items: center; gap: 8px; padding: 12px 20px; border-radius: 28px;

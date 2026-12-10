@@ -15,7 +15,7 @@ import { checkForUpdate } from './update.js';
 import { loadAlerts, alertsForRoute, hasAlertsSource, closedStops, isStopClosed } from './alerts.js';
 import { liveVehicles, hasLiveVehicles, placeLive, liveDepartures, hasLiveDepartures } from './realtime.js';
 import { presenceSupported, isPresenceEnabled, setPresenceEnabled, setBrowsing } from './presence.js';
-import { h, icon, badge, badges, waitLabel, isMajorType, isTramType } from './ui.js';
+import { h, icon, badge, badges, waitLabel, isMajorType, isTramType, setDisruptedRoutes } from './ui.js';
 
 const VERSION = '0.2.11';
 
@@ -1784,8 +1784,23 @@ function setupBackButton() {
   });
 }
 
+// Pastille orange sur le badge des lignes perturbées, partout dans l'app (relue toutes les 5 min).
+function markDisruptedLines(net) {
+  if (!hasAlertsSource(net)) return;
+  loadAlerts(net).then((list) => {
+    const hit = new Set((list || []).filter((a) => a.current).flatMap((a) => a.routes));
+    setDisruptedRoutes(net.routes, hit);
+  }).catch(() => {});
+}
+function setupLineAlertBadges() {
+  onNetworkLoaded(markDisruptedLines);
+  setInterval(() => { if (!document.hidden) nets.loaded.forEach(markDisruptedLines); }, 5 * 60 * 1000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) nets.loaded.forEach(markDisruptedLines); });
+}
+
 // ---------- Démarrage ----------
 async function main() {
+  setupLineAlertBadges();
   setupOnlineStatus();
   registerServiceWorker();
   setupDrawer();
