@@ -4,13 +4,37 @@ jobs:
   probe:
     runs-on: ubuntu-latest
     steps:
-      - name: siri SX
+      - name: siri
         run: |
-          echo "$(cat /tmp/sx.b64)" | base64 -d | sed "s/__TS__/$(date -u +%Y-%m-%dT%H:%M:%SZ)/g" > req.xml
-          echo "=== request ==="; cat req.xml
-          echo "=== response ==="
-          curl -s -m 30 -X POST "https://api.okina.fr/gateway/cae/realtime/anshar/ws/services"             -H "Content-Type: text/xml" --data @req.xml -o resp.xml -w "HTTP %{http_code}\n"
-          echo "--- size ---"; wc -c resp.xml
-          echo "--- situations count ---"; grep -c "PtSituationElement" resp.xml || true
-          echo "--- head ---"; head -c 2500 resp.xml
+          TS=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          EP="https://api.okina.fr/gateway/cae/realtime/anshar/ws/services"
+          sx() {
+          cat > req.xml <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <S:Envelope xmlns:S="http://schemas.xmlsoap.org/soap/envelope/">
+           <S:Body>
+            <sw:$1 xmlns:sw="http://wsdl.siri.org.uk" xmlns:siri="http://www.siri.org.uk/siri">
+             <ServiceRequestInfo>
+              <siri:RequestTimestamp>$TS</siri:RequestTimestamp>
+              <siri:RequestorRef>opendata</siri:RequestorRef>
+              <siri:MessageIdentifier>westgo-1</siri:MessageIdentifier>
+             </ServiceRequestInfo>
+             <Request version="2.0">
+              <siri:RequestTimestamp>$TS</siri:RequestTimestamp>
+              <siri:MessageIdentifier>westgo-1</siri:MessageIdentifier>
+             </Request>
+             <RequestExtension/>
+            </sw:$1>
+           </S:Body>
+          </S:Envelope>
+          EOF
+          sed -i 's/^          //' req.xml
+          echo "===== $1 ====="
+          curl -s -m 35 -X POST "$EP" -H "Content-Type: text/xml" --data @req.xml -o resp.xml -w "HTTP %{http_code}\n"
+          wc -c resp.xml
+          echo "-- situations=$(grep -c PtSituationElement resp.xml) linesDisc=$(grep -c AnnotatedLineRef resp.xml) --"
+          head -c 1200 resp.xml; echo
+          }
+          sx GetSituationExchange
+          sx GetLinesDiscovery
           echo "=== DONE ==="
