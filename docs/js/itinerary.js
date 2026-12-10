@@ -15,11 +15,14 @@ import { loadNetworks, loadFile, normalize } from './data.js';
 import { buildGraph, plan, nearbyStops, distanceM, walkMinutes, fmtTime, TRANSFER_RADIUS_M } from './raptor.js';
 import { geocode } from './geocode.js';
 import { getSetting, setSetting } from './db.js';
+import { startGuidance, whenStyleReady } from './guidance.js';
 
 const RECENT_KEY = 'itinerary-recent';
 const MODE = { 0: 'Tram', 1: 'Métro', 2: 'Train', 3: 'Bus', 4: 'Bateau', 5: 'Tram', 6: 'Téléphérique', 7: 'Funiculaire', 11: 'Trolley', 12: 'Monorail' };
 const ICON = { 0: '🚊', 1: '🚇', 2: '🚆', 3: '🚌', 4: '⛴️', 5: '🚋', 6: '🚡', 7: '🚞', 11: '🚎', 12: '🚝' };
-const LAYERS = ['itin-walk', 'itin-casing', 'itin-line', 'itin-points', 'itin-ends'];
+const LAYERS = ['itin-walk', 'itin-casing', 'itin-line', 'itin-points', 'itin-ends', 'itin-target', 'itin-me-acc', 'itin-me'];
+const SOURCES = ['itin-lines', 'itin-points', 'itin-target', 'itin-me'];
+const SORTS = [['dep', 'Départ'], ['dur', 'Plus rapide'], ['transfers', 'Moins de changements'], ['walk', 'Moins de marche']];
 
 // ---------------------------------------------------------------- petits utilitaires DOM
 
@@ -46,6 +49,8 @@ function badge(route) {
 
 const duration = (min) => (min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, '0')}`);
 const timeLabel = (min) => fmtTime(min) + (min >= 1440 ? ' (+1 j)' : min < 0 ? ' (veille)' : '');
+const walkDist = (j) => j.legs.reduce((acc, l) => acc + (l.mode === 'walk' ? l.dist * 1.25 : 0), 0);
+const toLocalInput = (d) => new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 const distLabel = (m) => (m < 1000 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toFixed(1).replace('.', ',')} km`);
 
 function ensureCss() {
@@ -131,8 +136,10 @@ class ItineraryView {
     this.toInput = h('input', { type: 'search', class: 'itin-input', placeholder: 'Arrivée : arrêt, adresse, lieu…', autocomplete: 'off', 'aria-label': 'Arrivée' });
     const now = new Date();
     now.setSeconds(0, 0);
-    const local = new Date(now - now.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-    this.when = h('input', { type: 'datetime-local', class: 'itin-when', value: local, 'aria-label': 'Date et heure de départ' });
+    this.when = h('input', { type: 'datetime-local', class: 'itin-when', value: toLocalInput(now), 'aria-label': 'Date et heure' });
+    this.mode = h('select', { class: 'itin-mode-select', 'aria-label': 'Partir ou arriver' },
+      h('option', { value: 'dep' }, 'Partir le'), h('option', { value: 'arr' }, 'Arriver avant'));
+    this.sort = 'dep';
     this.suggest = h('ul', { class: 'itin-suggest', role: 'listbox', hidden: true });
     this.status = h('p', { class: 'itin-status', role: 'status' });
     this.list = h('div', { class: 'itin-results' });
@@ -146,16 +153,17 @@ class ItineraryView {
         h('button', { class: 'itin-icon itin-swap', type: 'button', 'aria-label': 'Inverser départ et arrivée', onclick: () => this.swap() }, '⇅'),
       ),
       h('div', { class: 'itin-row' },
-        h('label', { class: 'itin-when-label' }, 'Partir le ', this.when),
-        h('button', { class: 'itin-now', type: 'button', onclick: () => { const n = new Date(); this.when.value = new Date(n - n.getTimezoneOffset() * 60000).toISOString().slice(0, 16); this.search(); } }, 'Maintenant'),
+        h('div', { class: 'itin-when-label' }, this.mode, this.when),
+        h('button', { class: 'itin-now', type: 'button', onclick: () => { this.mode.value = 'dep'; this.when.value = toLocalInput(new Date()); this.search(); } }, 'Maintenant'),
       ),
       h('button', { class: 'itin-go', type: 'button', onclick: () => this.search() }, 'Rechercher'),
     );
     this.body = h('div', { class: 'itin-body' }, this.suggest, this.status, this.list);
-    this.c.replaceChildren(h('div', { class: 'itin' }, this.header, this.body));
+    this.root = h('div', { class: 'itin' }, this.header, this.body);
+    this.c.replaceChildren(this.root);
 
     for (const [input, which] of [[this.fromInput, 'from'], [this.toInput, 'to']]) {
-      input.addEventListener('focus', () => this.showSuggestions(input, which));
+      input.addEventListener('focus', () => { this.root.classList.remove('itin-detail'); this.showSuggestions(input, which); });
       input.addEventListener('input', () => {
         this[which] = null;
         this.showSuggestions(input, which);
@@ -174,6 +182,7 @@ class ItineraryView {
       }, 150));
     }
     this.when.addEventListener('change', () => this.from && this.to && this.search());
+    this.mode.addEventListener('change', () => this.from && this.to && this.search());
   }
 
   setPlace(which, place) {
@@ -359,22 +368,73 @@ class ItineraryView {
     const depMin = when.getHours() * 60 + when.getMinutes();
     const direct = distanceM(from.lat, from.lon, to.lat, to.lon);
 
+    const arriveBy = this.mode.value === 'arr';
+
     await new Promise((r) => setTimeout(r, 0)); // laisse le navigateur afficher « Calcul en cours »
     let journeys = [];
-    if (origins.length && targets.length) {
+    if (origins.length && targets.length && !arriveBy) {
       journeys = plan(graph, { day, depMin, origins, targets, maxRounds: 6, horizon: 18 * 60 }, 5);
+    } else if (origins.length && targets.length) {
+      // « Arriver avant » : on cherche sur une fenêtre qui précède l'heure voulue (de plus en plus large)
+      // (la première qui donne un trajet arrivé à temps) et on garde ceux qui partent le plus tard.
+      for (const back of [30, 60, 120, 240, 480]) {
+        const start = Math.max(0, depMin - back);
+        const js = plan(graph, { day, depMin: start, origins, targets, maxRounds: 6, horizon: depMin - start }, 6)
+          .filter((j) => j.arrMin <= depMin);
+        if (js.length) {
+          journeys = js.sort((a, b) => b.depMin - a.depMin || a.arrMin - b.arrMin).slice(0, 4).sort((a, b) => a.depMin - b.depMin);
+          break;
+        }
+        if (token !== this.token || start === 0) break;
+      }
     }
     if (token !== this.token) return;
     this.results = journeys;
     this.day = day;
-    const walkOnly = direct <= 2500 ? { walk: walkMinutes(direct), dist: direct, depMin } : null;
+    this.arriveBy = arriveBy;
+    const walk = walkMinutes(direct);
+    const walkOnly = direct <= 2500 ? { walk, dist: direct, depMin: arriveBy ? depMin - walk : depMin } : null;
     this.renderResults(journeys, walkOnly, { origins, targets });
   }
 
   // ---------- écran 2 : résultats
+  // Minutes avant le départ si le trajet part aujourd'hui dans moins de 90 min, sinon null.
+  startsIn(j) {
+    if (!this.day) return null;
+    const m = Math.round(j.depMin - (Date.now() - this.day.getTime()) / 60000);
+    return m >= 0 && m < 90 ? m : null;
+  }
+
+  // Frise proportionnelle aux durées : marche (pointillés), attente (gris clair), véhicules (couleur de ligne).
+  timeline(j) {
+    const segs = [];
+    let t = j.depMin;
+    for (const l of j.legs) {
+      if (l.dep > t) segs.push(['wait', l.dep - t]);
+      segs.push(l.mode === 'walk' ? ['walk', Math.max(1, l.arr - l.dep)] : ['ride', Math.max(1, l.arr - l.dep), l.route]);
+      t = Math.max(t, l.arr);
+    }
+    return h('div', { class: 'itin-bar', 'aria-hidden': 'true' }, segs.map(([kind, min, route]) => h('span', {
+      class: `itin-seg itin-seg-${kind}`,
+      style: { flexGrow: String(min), background: kind === 'ride' ? (route.color || '#5b6b80') : null },
+    })));
+  }
+
+  sorted(journeys) {
+    const by = {
+      dep: (a, b) => a.depMin - b.depMin || a.arrMin - b.arrMin,
+      dur: (a, b) => (a.arrMin - a.depMin) - (b.arrMin - b.depMin) || a.arrMin - b.arrMin,
+      transfers: (a, b) => a.transfers - b.transfers || a.arrMin - b.arrMin,
+      walk: (a, b) => walkDist(a) - walkDist(b) || a.arrMin - b.arrMin,
+    }[this.sort] || (() => 0);
+    return [...journeys].sort(by);
+  }
+
   renderResults(journeys, walkOnly, { origins, targets }) {
+    this.root.classList.remove('itin-detail');
     this.lastRender = [journeys, walkOnly, { origins, targets }];
-    const cards = journeys.map((j, i) => {
+    const fastest = Math.min(...journeys.map((j) => j.arrMin - j.depMin));
+    const cards = this.sorted(journeys).map((j, i) => {
       const parts = [];
       j.legs.forEach((l, k) => {
         if (k) parts.push(h('span', { class: 'itin-chev' }, '›'));
@@ -382,47 +442,68 @@ class ItineraryView {
         else parts.push(h('span', { class: 'itin-mode' }, h('span', { class: 'itin-micon', 'aria-label': MODE[l.route.type] || 'Bus' }, ICON[l.route.type] || '🚌'), badge(l.route)));
       });
       const firstRide = j.legs.find((l) => l.mode === 'transit');
+      const soon = this.startsIn(j);
+      const walked = walkDist(j);
+      const tags = [];
+      if (journeys.length > 1 && j.arrMin - j.depMin === fastest && journeys.some((o) => o.arrMin - o.depMin > fastest)) tags.push(h('span', { class: 'itin-tag' }, 'Le plus rapide'));
+      if (soon != null) tags.push(h('span', { class: 'itin-tag itin-tag-soon' }, soon === 0 ? 'Maintenant' : `Dans ${soon} min`));
       const card = h('button', { class: 'itin-card', type: 'button', onclick: () => this.renderDetail(j) },
         h('div', { class: 'itin-card-top' },
           h('span', { class: 'itin-times' }, `${timeLabel(j.depMin)} → ${timeLabel(j.arrMin)}`),
           h('span', { class: 'itin-dur' }, duration(j.arrMin - j.depMin))),
+        tags.length ? h('div', { class: 'itin-tags' }, tags) : null,
         h('div', { class: 'itin-legs' }, parts),
+        this.timeline(j),
         h('div', { class: 'itin-card-bottom' },
           firstRide ? `Départ ${fmtTime(firstRide.dep)} de ${this.graph.stops[firstRide.from].name}` : '',
-          ' · ', j.transfers === 0 ? 'Direct' : `${j.transfers} correspondance${j.transfers > 1 ? 's' : ''}`),
+          ' · ', j.transfers === 0 ? 'Direct' : `${j.transfers} correspondance${j.transfers > 1 ? 's' : ''}`,
+          walked >= 50 ? ` · 🚶 ${distLabel(walked)}` : ''),
       );
       if (i === 0) card.classList.add('itin-first');
       return card;
     });
-    if (walkOnly && (!journeys.length || walkOnly.walk <= journeys[0].arrMin - walkOnly.depMin)) {
+    const walkWins = walkOnly && (!journeys.length || (this.arriveBy
+      ? walkOnly.walk <= fastest
+      : walkOnly.depMin + walkOnly.walk <= Math.min(...journeys.map((j) => j.arrMin))));
+    if (walkWins) {
       cards.unshift(h('div', { class: 'itin-card itin-card-walk' },
         h('div', { class: 'itin-card-top' }, h('span', { class: 'itin-times' }, '🚶 À pied'), h('span', { class: 'itin-dur' }, duration(walkOnly.walk))),
         h('div', { class: 'itin-card-bottom' }, `${distLabel(walkOnly.dist * 1.25)} environ`)));
     }
+    if (journeys.length > 1) {
+      cards.unshift(h('div', { class: 'itin-sorts', role: 'radiogroup', 'aria-label': 'Trier les trajets' }, SORTS.map(([key, label]) => h('button', {
+        class: `itin-chip${this.sort === key ? ' on' : ''}`, type: 'button', role: 'radio', 'aria-checked': String(this.sort === key),
+        onclick: () => { this.sort = key; this.renderResults(...this.lastRender); },
+      }, label))));
+    }
     this.list.replaceChildren(...cards);
     if (journeys.length) {
-      this.status.textContent = '';
-      this.drawOnMap(journeys[0], { fit: false });
+      this.status.textContent = this.arriveBy ? `Arrivée avant ${fmtTime(Math.round((new Date(this.when.value) - this.day) / 60000))}` : '';
+      this.drawOnMap(this.sorted(journeys)[0], { fit: false });
     } else if (!origins.length) {
       this.status.textContent = 'Aucun arrêt desservi près du départ.';
     } else if (!targets.length) {
       this.status.textContent = 'Aucun arrêt desservi près de l\'arrivée.';
     } else {
-      this.status.textContent = 'Aucun trajet trouvé dans les prochaines heures. Essayez une autre heure ou un arrêt voisin.';
+      this.status.textContent = this.arriveBy
+        ? 'Aucun trajet n\'arrive à temps. Essayez une heure plus tardive.'
+        : 'Aucun trajet trouvé dans les prochaines heures. Essayez une autre heure ou un arrêt voisin.';
     }
     if (journeys.length) {
+      const earlier = this.arriveBy;
       this.list.append(h('button', { class: 'itin-more', type: 'button', onclick: () => {
-        const last = journeys[journeys.length - 1];
         const d = new Date(this.day);
-        d.setMinutes(last.depMin + 1);
-        this.when.value = new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+        if (earlier) d.setMinutes(Math.min(...journeys.map((j) => j.arrMin)) - 1);
+        else d.setMinutes(journeys[journeys.length - 1].depMin + 1);
+        this.when.value = toLocalInput(d);
         this.search();
-      } }, 'Trajets suivants'));
+      } }, earlier ? 'Trajets plus tôt' : 'Trajets suivants'));
     }
   }
 
   // ---------- écran 3 : détail d'un trajet
   renderDetail(j) {
+    this.root.classList.add('itin-detail'); // en-tête réduit : seuls départ et arrivée restent visibles
     const g = this.graph;
     const stopName = (i) => (i == null ? null : g.stops[i].name);
     const steps = [];
@@ -463,14 +544,21 @@ class ItineraryView {
     });
     const actions = h('div', { class: 'itin-actions' },
       h('button', { class: 'itin-back', type: 'button', onclick: () => this.backToResults() }, '‹ Autres trajets'),
-      this.ctx.map ? h('button', { class: 'itin-go itin-showmap', type: 'button', onclick: () => { this.drawOnMap(j, { fit: true }); this.ctx.showMap?.(); } }, 'Voir sur la carte') : null);
+      this.ctx.map ? h('button', { class: 'itin-back', type: 'button', onclick: () => this.showMap(j) }, '🗺 Carte') : null,
+      navigator.share ? h('button', { class: 'itin-back', type: 'button', onclick: () => this.share(j) }, 'Partager') : null);
+    const soon = this.startsIn(j);
+    const start = h('button', { class: 'itin-go itin-start', type: 'button', onclick: () => this.startGuide(j) },
+      '➤ Démarrer le guidage', soon != null ? h('small', {}, soon === 0 ? ' · départ maintenant' : ` · départ dans ${soon} min`) : null);
     this.status.textContent = '';
     this.list.replaceChildren(
       actions,
       h('div', { class: 'itin-summary' },
         h('span', { class: 'itin-times' }, `${timeLabel(j.depMin)} → ${timeLabel(j.arrMin)}`),
         h('span', { class: 'itin-dur' }, duration(j.arrMin - j.depMin)),
-        h('small', {}, j.transfers === 0 ? 'Direct' : `${j.transfers} correspondance${j.transfers > 1 ? 's' : ''}`, ' · horaires théoriques')),
+        h('small', {}, j.transfers === 0 ? 'Direct' : `${j.transfers} correspondance${j.transfers > 1 ? 's' : ''}`,
+          walkDist(j) >= 50 ? ` · 🚶 ${distLabel(walkDist(j))}` : '', ' · horaires théoriques')),
+      this.timeline(j),
+      start,
       h('ol', { class: 'itin-steps' },
         h('li', { class: 'itin-step itin-step-end' }, h('span', { class: 'itin-step-time' }, fmtTime(j.depMin)), h('div', {}, h('strong', {}, fromLabel))),
         steps,
@@ -481,7 +569,63 @@ class ItineraryView {
   }
 
   backToResults() {
+    this.removeMap();
     if (this.lastRender) this.renderResults(...this.lastRender);
+  }
+
+  // Affiche la carte au-dessus de l'écran (une seule à la fois).
+  async showMap(j, { fit = true } = {}) {
+    this.removeMap();
+    await this.ctx.showMap?.();
+    await this.drawOnMap(j, { fit });
+  }
+
+  removeMap() {
+    this.c.querySelectorAll(':scope > .itin-map').forEach((el) => el.remove());
+  }
+
+  share(j) {
+    const lines = [`Trajet ${this.from.label} → ${this.to.label}`, `${timeLabel(j.depMin)} → ${timeLabel(j.arrMin)} (${duration(j.arrMin - j.depMin)})`];
+    for (const l of j.legs) {
+      if (l.mode === 'walk') lines.push(`🚶 ${walkMinutes(l.dist)} min à pied jusqu'à ${l.to == null ? this.to.label : this.graph.stops[l.to].name}`);
+      else lines.push(`${ICON[l.route.type] || '🚌'} ${fmtTime(l.dep)} ${l.route.short_name || MODE[l.route.type] || ''} direction ${l.headsign}, de ${this.graph.stops[l.from].name} à ${this.graph.stops[l.to].name} (${fmtTime(l.arr)})`);
+    }
+    lines.push('Horaires théoriques, via WestGo');
+    navigator.share({ title: 'Mon trajet', text: lines.join('\n') }).catch(() => {});
+  }
+
+  // ---------- écran 4 : guidage GPS
+  async startGuide(j) {
+    this.stopGuide();
+    this.guiding = j;
+    this.root.hidden = true;
+    this.c.classList.add('guiding');
+    this.c.closest('.view')?.classList.add('with-map');
+    if (this.ctx.map || this.ctx.showMap) await this.showMap(j, { fit: false }).catch(() => {});
+    if (this.guiding !== j) return;
+    this.guide = startGuidance({
+      host: this.c, journey: j, graph: this.graph, day: this.day, from: this.from, to: this.to,
+      map: this.ctx.map, ui: { h, badge, ICON, MODE },
+      onExit: () => { this.stopGuide(); this.renderDetail(j); },
+      onReplan: (p) => {
+        this.stopGuide();
+        this.setPlace('from', { kind: 'position', label: 'Ma position', lat: p.lat, lon: p.lon });
+        this.mode.value = 'dep';
+        this.when.value = toLocalInput(new Date());
+        this.search();
+      },
+    });
+  }
+
+  stopGuide() {
+    this.guide?.stop();
+    this.guide = null;
+    this.guiding = null;
+    if (!this.root) return;
+    this.root.hidden = false;
+    this.c.classList.remove('guiding');
+    this.c.closest('.view')?.classList.remove('with-map');
+    this.removeMap();
   }
 
   // ---------- carte
@@ -556,15 +700,14 @@ class ItineraryView {
       }
       this.mapDrawn = true;
     };
-    if (map.isStyleLoaded()) apply();
-    else map.once('load', apply);
+    await new Promise((resolve) => whenStyleReady(map, () => { apply(); resolve(); }));
   }
 
   clearMap() {
     const map = this.ctx.map;
     if (!map || !this.mapDrawn) return;
     for (const id of LAYERS) if (map.getLayer(id)) map.removeLayer(id);
-    for (const id of ['itin-lines', 'itin-points']) if (map.getSource(id)) map.removeSource(id);
+    for (const id of SOURCES) if (map.getSource(id)) map.removeSource(id);
     this.mapDrawn = false;
   }
 }
@@ -584,7 +727,7 @@ export async function openItinerary(container, ctx = {}) {
   if (view.from && view.to) view.search();
   else (view.from ? view.toInput : view.fromInput).focus();
   return {
-    close: () => view.clearMap(),
+    close: () => { view.stopGuide(); view.clearMap(); },
     setFrom: (x) => { view.setPlace('from', asPlace(x)); if (view.to) view.search(); },
     setTo: (x) => { view.setPlace('to', asPlace(x)); if (view.from) view.search(); },
   };
