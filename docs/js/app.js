@@ -16,9 +16,13 @@ import { loadAlerts, alertsForRoute, hasAlertsSource, closedStops, isStopClosed 
 import { liveVehicles, hasLiveVehicles, placeLive, liveDepartures, hasLiveDepartures } from './realtime.js';
 import { presenceSupported, PRESENCE_LEVELS, getPresenceLevel, setPresenceLevel, setBrowsing } from './presence.js';
 import { networkLogo } from './logos.js';
+import {
+  LEVELS, loadVigilance, departmentAt, vigilanceFor, trackVigilance, periodLabel, phenomenonEmoji,
+  notifySupported, isNotifyEnabled, setNotifyEnabled,
+} from './vigilance.js';
 import { h, icon, badge, badges, waitLabel, isMajorType, isTramType, setDisruptedRoutes } from './ui.js';
 
-const VERSION = '0.2.23';
+const VERSION = '0.2.24';
 
 // replaceChildren/append affichent « null » pour un enfant absent : on ignore null, undefined et false.
 for (const proto of [Element.prototype, DocumentFragment.prototype]) {
@@ -366,9 +370,18 @@ async function renderHome(_query, alive) {
   );
   const favSection = h('section.section');
   const nearSection = h('section.section', h('h2', 'À proximité'), spinner());
-  view.append(h('div.hero', h('p.hello', greeting()), search), tiles, favSection, nearSection);
+  const vigilanceSlot = h('div.vigil-slot');
+  view.append(h('div.hero', h('p.hello', greeting()), search), vigilanceSlot, tiles, favSection, nearSection);
 
   renderHomeFavorites(favSection, alive);
+
+  const drawVigilance = async () => {
+    const v = await checkVigilance();
+    if (alive()) vigilanceSlot.replaceChildren(v ? vigilanceBanner(v) : null);
+  };
+  drawVigilance();
+  posListeners.add(drawVigilance);
+  app.cleanup.push(() => posListeners.delete(drawVigilance));
 
   const drawNear = async () => {
     const p = here();
@@ -384,6 +397,45 @@ async function renderHome(_query, alive) {
   drawNear();
   posListeners.add(drawNear);
   app.cleanup.push(() => posListeners.delete(drawNear));
+}
+
+// ---------- Vigilance météo ----------
+// Vigilance Météo-France du département où l'on se trouve (dernière position connue), suivie pour les
+// notifications de hausse. Renvoie null sans position, hors de France ou sans données.
+async function checkVigilance() {
+  const p = app.position;
+  if (!p) return null;
+  try {
+    const [data, dept] = await Promise.all([loadVigilance(), departmentAt(p)]);
+    const v = vigilanceFor(data, dept);
+    trackVigilance(v, dept).catch(() => {});
+    return v;
+  } catch (e) {
+    console.warn('[WestGo] vigilance', e);
+    return null;
+  }
+}
+
+function vigilanceBanner(v) {
+  const lvl = LEVELS[v.level];
+  const time = (d) => d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+  const list = (items) => items.map((p) => h('li', h('span', { 'aria-hidden': 'true' }, phenomenonEmoji(p.id)), ' ',
+    h('strong', p.name), p.level !== v.level ? ` (${LEVELS[p.level].color})` : '', ` · ${periodLabel(p)}`));
+  const tomorrow = v.tomorrow && (v.tomorrow.level > 1 || v.level > 1) && v.tomorrow.level !== v.level
+    ? h('p.vigil-more', `Demain : vigilance ${LEVELS[v.tomorrow.level].color}`,
+      v.tomorrow.phenomena.length ? ` (${v.tomorrow.phenomena.map((p) => p.name).join(', ')})` : '', '.')
+    : null;
+  const coast = v.coast
+    ? h('p.vigil-more', `Littoral : vigilance ${LEVELS[v.coast.level].color} (${v.coast.phenomena.map((p) => p.name).join(', ')}).`)
+    : null;
+  return h(`div.vigil.vigil-${lvl.key}`, { role: 'status' },
+    h('div.vigil-head', h('span.vigil-dot'), h('strong', `Vigilance ${lvl.color}`), h('span.vigil-where', `${v.name} (${v.dept})`)),
+    h('p.vigil-msg', lvl.message),
+    v.phenomena.length ? h('ul.vigil-list', list(v.phenomena)) : null,
+    coast, tomorrow,
+    h('a.vigil-src', { href: 'https://vigilance.meteofrance.fr/fr', target: '_blank', rel: 'noopener' },
+      'Source : Météo-France', v.updated ? ` · mise à jour à ${time(v.updated)}` : ''),
+  );
 }
 
 function greeting() {
@@ -1833,6 +1885,19 @@ async function renderSettings() {
     h('p.small.muted', 'Modifiable aussi pendant un guidage avec le bouton haut-parleur.'),
   );
 
+  // Alertes vigilance météo.
+  const vigil = h('input', { type: 'checkbox' });
+  isNotifyEnabled().then((on) => { vigil.checked = on; });
+  vigil.addEventListener('change', () => setNotifyEnabled(vigil.checked).then(() => checkVigilance()));
+  const weather = h('div.prose',
+    h('h2', 'Vigilance météo'),
+    notifySupported()
+      ? h('label.setting-row', vigil, ' Me prévenir quand la vigilance monte (jaune, orange, rouge)')
+      : h('p.small.muted', 'Les notifications ne sont pas disponibles sur cet appareil.'),
+    h('p.small.muted', 'Vigilances Météo-France du département où vous vous trouvez, affichées sur l\'accueil. '
+      + 'Dans l\'application Android, la vérification continue même app fermée (toutes les 30 minutes environ).'),
+  );
+
   // Recherches récentes de l'itinéraire.
   const clearBtn = h('button.btn', { type: 'button' }, 'Effacer les recherches récentes');
   const syncRecent = async () => {
@@ -1851,7 +1916,7 @@ async function renderSettings() {
     clearBtn,
   );
 
-  view.append(discord, guide, data);
+  view.append(discord, guide, weather, data);
 }
 
 // ---------- Hors-ligne, retour Android ----------
@@ -1923,6 +1988,9 @@ async function main() {
   window.addEventListener('hashchange', router);
   await router();
   locate().then((p) => p && watchPosition());
+  // Vigilance météo : vérifiée au démarrage (même hors accueil), puis toutes les 15 min app ouverte.
+  checkVigilance();
+  setInterval(() => { if (!document.hidden) checkVigilance(); }, 15 * 60 * 1000);
   startCompass();
   checkForUpdate().catch(() => {});
 }

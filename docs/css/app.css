@@ -387,3 +387,24 @@ h1, h2 { margin: 0; }
 .net-card h2 { margin: 0 0 6px; font-size: 1.15rem; }
 .net-info { display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: .88rem; }
 .net-info div { display: flex; align-items: center; gap: 8px; }
+
+/* ---------- Vigilance météo (accueil) ---------- */
+.vigil-slot:empty { display: none; }
+.vigil {
+  margin: 16px 16px 0; padding: 12px 14px; border-radius: var(--radius); border-left: 6px solid var(--vigil);
+  background: color-mix(in srgb, var(--vigil) 16%, var(--bg-2)); color: var(--fg);
+}
+.vigil-vert { --vigil: #2e9e44; }
+.vigil-jaune { --vigil: #f2c400; }
+.vigil-orange { --vigil: #ff8c00; }
+.vigil-rouge { --vigil: #d32f2f; }
+.vigil-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.vigil-dot { width: 14px; height: 14px; border-radius: 50%; background: var(--vigil); flex: none; }
+.vigil-where { color: var(--muted); font-size: .9rem; }
+.vigil-msg { margin: 6px 0 0; font-weight: 600; }
+.vigil-vert .vigil-msg { font-weight: 400; color: var(--muted); }
+.vigil-list { margin: 6px 0 0; padding: 0; list-style: none; font-size: .92rem; }
+.vigil-list li { padding: 2px 0; }
+.vigil-more { margin: 6px 0 0; font-size: .9rem; }
+.vigil-src { display: inline-block; margin-top: 6px; font-size: .78rem; color: var(--muted); }
+.vigil-rouge { box-shadow: 0 0 0 2px var(--vigil); }
