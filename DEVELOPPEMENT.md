@@ -33,6 +33,9 @@ Le Service Worker fonctionne sur `localhost`. Pour voir une modification de la c
 | `docs/js/carroute.js` | Itinéraires voiture : jusqu'à 4 variantes (Géoplateforme IGN : le plus rapide, sans autoroute, le plus court ; OSRM : le plus rapide et ses variantes, péages), dénivelé (altimétrie IGN), trafic estimé selon l'heure, événements routiers, risque d'accident relatif, note et étiquettes (Recommandé, Le plus rapide…) |
 | `docs/js/carguide.js` | Guidage voiture : consignes vocales, heure d'arrivée recalculée en continu (allure constatée), recalcul hors tracé, vérification toutes les 5 min (événements, itinéraire plus rapide) ; plan `mode: 'drive'` envoyé au natif (Android Auto) |
 | `docs/js/roadhooks.js` | Points d'accroche partagés : fournisseurs d'événements routiers (`registerRoadEventsProvider`) et accroches du guidage voiture (`registerDriveHook`, pour les radars / zones de contrôle) |
+| `docs/js/radars.js` | Voiture : zones de contrôle radar (jamais l'emplacement d'un radar) le long d'un tracé (`zonesAlong`), bandeau et annonce vocale pendant le guidage voiture, couche de carte |
+| `docs/js/roadtraffic.js` | Voiture : trafic routier Bison Futé (accidents, bouchons, travaux, fermetures) pour le calcul et le guidage voiture, couche de carte |
+| `docs/js/roadgeo.js` | Géométrie le long d'un tracé routier (projection, distances, découpe) |
 | `docs/js/vigilance.js` | Vigilance Météo-France sur l'accueil (département de la position GPS), notifications à chaque hausse |
 | `docs/css/itinerary.css` | Styles de l'écran Itinéraire (chargés par `itinerary.js`) |
 | `docs/js/db.js` | IndexedDB : favoris, réglages, export/import JSON |
@@ -68,6 +71,12 @@ d'application OAuth2 sous `METEOFRANCE_APPLICATION_ID`). Sans clé, l'accueil n'
 
 L'app retrouve le département à partir de la position (Géoplateforme IGN) et notifie chaque hausse de
 niveau. Dans l'APK, `VigilancePlugin` / `VigilanceWorker` refont la vérification toutes les ~30 min app fermée.
+
+### Radars et trafic routier
+
+Le relais `pipeline/roads_relay.py` (même workflow, toutes les ~10 min) publie `roads/traffic.json` (Bison Futé,
+réseau national non concédé) et `roads/radars.json` (zones de contrôle) sur la branche `realtime`. Format et
+règles des zones : `docs/data/ROADS.md`. Aucune clé n'est nécessaire.
 
 ## Mise en ligne
 
