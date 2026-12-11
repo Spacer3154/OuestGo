@@ -121,6 +121,18 @@ jobs:
           cp "$SRC" "$RUNNER_TEMP/out/WestGo-${{ steps.v.outputs.name }}.apk"
           ls -la "$RUNNER_TEMP/out"
 
+      - name: Vérifier que l'APK démarre (WorkManager/Room gardés par R8)
+        run: |
+          # Room instancie WorkDatabase_Impl par réflexion au lancement : sans son constructeur,
+          # l'app plante au démarrage (0.2.26, 0.2.27).
+          DEXDUMP="$(ls -d "$ANDROID_HOME"/build-tools/*/dexdump | sort -V | tail -1)"
+          D="$RUNNER_TEMP/dex"; mkdir -p "$D"
+          unzip -o -q "$RUNNER_TEMP"/out/*.apk 'classes*.dex' -d "$D"
+          for f in "$D"/classes*.dex; do "$DEXDUMP" "$f"; done > "$D/dump.txt"
+          awk '/Class descriptor/ {c=$0} /name/ && c ~ /WorkDatabase_Impl;/ && /<init>/ {ok=1} END {exit !ok}' "$D/dump.txt" \
+            || { echo "::error::WorkDatabase_Impl.<init>() absent de l'APK : l'app planterait au lancement"; exit 1; }
+          echo "WorkDatabase_Impl.<init>() présent."
+
       - uses: actions/upload-artifact@v4
         with:
           name: WestGo-${{ steps.v.outputs.name }}
