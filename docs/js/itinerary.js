@@ -766,17 +766,20 @@ class ItineraryView {
   // ---------- carte
   async journeyGeoJSON(j) {
     const g = this.graph;
-    const pt = (i) => [g.stops[i].lon, g.stops[i].lat];
+    const pt = (i, plat = null) => [plat?.lon ?? g.stops[i].lon, plat?.lat ?? g.stops[i].lat];
     const features = [];
     const points = [];
-    for (const l of j.legs) {
+    for (const [k, l] of j.legs.entries()) {
       if (l.mode === 'walk') {
-        const a = l.from == null ? [this.from.lon, this.from.lat] : pt(l.from);
-        const b = l.to == null ? [this.to.lon, this.to.lat] : pt(l.to);
+        // la marche part du quai de descente et va au quai de montée (tram séparé des bus du même nom)
+        const prev = j.legs[k - 1]?.mode === 'transit' ? j.legs[k - 1] : null;
+        const next = j.legs[k + 1]?.mode === 'transit' ? j.legs[k + 1] : null;
+        const a = l.from == null ? [this.from.lon, this.from.lat] : pt(l.from, prev?.stops[prev.stops.length - 1]?.plat);
+        const b = l.to == null ? [this.to.lon, this.to.lat] : pt(l.to, next?.stops[0]?.plat);
         features.push({ type: 'Feature', properties: { kind: 'walk' }, geometry: { type: 'LineString', coordinates: [a, b] } });
         continue;
       }
-      let coords = l.stops.map((s) => pt(s.stop));
+      let coords = l.stops.map((s) => pt(s.stop, s.plat));
       const shapes = l.pattern.shape != null ? await loadShapes(l.net) : null;
       const enc = shapes?.[l.pattern.shape];
       if (enc) {
@@ -796,10 +799,10 @@ class ItineraryView {
       }
       features.push({ type: 'Feature', properties: { kind: 'ride', color: l.route.color || '#5b6b80' }, geometry: { type: 'LineString', coordinates: coords } });
       for (const st of l.stops.slice(1, -1)) {
-        points.push({ type: 'Feature', properties: { kind: 'inner', color: l.route.color || '#5b6b80', name: g.stops[st.stop].name }, geometry: { type: 'Point', coordinates: pt(st.stop) } });
+        points.push({ type: 'Feature', properties: { kind: 'inner', color: l.route.color || '#5b6b80', name: g.stops[st.stop].name }, geometry: { type: 'Point', coordinates: pt(st.stop, st.plat) } });
       }
-      for (const i of [l.from, l.to]) {
-        points.push({ type: 'Feature', properties: { kind: 'stop', color: l.route.color || '#5b6b80', name: g.stops[i].name }, geometry: { type: 'Point', coordinates: pt(i) } });
+      for (const st of [l.stops[0], l.stops[l.stops.length - 1]]) {
+        points.push({ type: 'Feature', properties: { kind: 'stop', color: l.route.color || '#5b6b80', name: g.stops[st.stop].name }, geometry: { type: 'Point', coordinates: pt(st.stop, st.plat) } });
       }
     }
     points.push({ type: 'Feature', properties: { kind: 'from' }, geometry: { type: 'Point', coordinates: [this.from.lon, this.from.lat] } });

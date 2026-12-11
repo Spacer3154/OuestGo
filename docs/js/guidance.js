@@ -108,15 +108,17 @@ export function whenStyleReady(map, fn) {
 // ---------------------------------------------------------------- étapes
 
 function buildSteps(j, g, from, to) {
-  const P = (i) => ({ lat: g.stops[i].lat, lon: g.stops[i].lon, name: g.stops[i].name });
+  // position d'un arrêt ; plat = quai réel desservi (tram séparé des bus du même nom…)
+  const P = (i, plat = null) => ({ lat: plat?.lat ?? g.stops[i].lat, lon: plat?.lon ?? g.stops[i].lon, name: g.stops[i].name });
   const dest = { lat: to.lat, lon: to.lon, name: to.label };
   const steps = [];
   j.legs.forEach((l, k) => {
     if (l.mode === 'walk') {
-      steps.push({ kind: 'walk', leg: l, target: l.to == null ? dest : P(l.to), next: j.legs[k + 1]?.mode === 'transit' ? j.legs[k + 1] : null });
+      const next = j.legs[k + 1]?.mode === 'transit' ? j.legs[k + 1] : null;
+      steps.push({ kind: 'walk', leg: l, target: l.to == null ? dest : P(l.to, next?.stops[0]?.plat), next });
       return;
     }
-    const pts = l.stops.map((s) => ({ ...P(s.stop), time: s.time }));
+    const pts = l.stops.map((s) => ({ ...P(s.stop, s.plat), time: s.time }));
     steps.push({ kind: 'wait', leg: l, target: pts[0], pts });
     steps.push({ kind: 'ride', leg: l, target: pts[pts.length - 1], pts });
   });

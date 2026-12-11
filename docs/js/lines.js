@@ -28,7 +28,12 @@ export async function lineData(net, routeId) {
         return {
           headsign,
           patterns,
-          stops: main.stops.map((i) => net.stops[i]).filter(Boolean),
+          // quai réel (tram séparé des bus du même nom) quand le pattern le donne
+          stops: main.stops.map((i, k) => {
+            const s = net.stops[i];
+            const pl = s && main.platforms?.find((x) => x[0] === k);
+            return pl ? { ...s, lat: pl[1], lon: pl[2] } : s;
+          }).filter(Boolean),
           stopIdx: main.stops,
           shape: main.shape,
           trips: patterns.reduce((n, p) => n + p.trips.length, 0),

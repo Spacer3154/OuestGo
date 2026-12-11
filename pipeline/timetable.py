@@ -16,6 +16,13 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 SHAPE_TOLERANCE_M = 8.0
+# Quai réel publié quand il est à plus de PLATFORM_MIN_M de l'arrêt regroupé (ex. tram et bus fusionnés)
+PLATFORM_MIN_M = 20.0
+
+
+def _dist_m(lat1, lon1, lat2, lon2) -> float:
+    k = math.cos(math.radians((lat1 + lat2) / 2))
+    return math.hypot((lon2 - lon1) * 111320.0 * k, (lat2 - lat1) * 110540.0)
 
 
 def _write(path: Path, data) -> None:
@@ -110,7 +117,8 @@ def _interpolate(times: list[int | None]) -> list[int | None]:
 
 
 def write_timetable(out: Path, g, per_trip: dict, trips: dict, gmap: dict, published: dict,
-                    stop_order: list[str], cal: dict[str, set[str]], stops: dict) -> dict:
+                    stop_order: list[str], cal: dict[str, set[str]], stops: dict,
+                    stop_coords: list[tuple[float, float]] | None = None) -> dict:
     """Écrit out/timetable.json (et out/shapes.json si le GTFS a des tracés).
 
     per_trip  : {trip_id: [(seq, stop_id, minutes, pickup_type, stop_headsign), …]} trié par seq
@@ -118,6 +126,7 @@ def write_timetable(out: Path, g, per_trip: dict, trips: dict, gmap: dict, publi
     gmap      : {stop_id GTFS: id de groupe}, published : {id de groupe: id publié}
     stop_order: ids publiés dans l'ordre de stops.json (les patterns y font référence par index)
     cal       : {date ISO: {service_id actifs}}
+    stop_coords: (lat, lon) des arrêts de stops.json, même ordre que stop_order (pour `platforms`)
     Retourne {"patterns": n, "trips": n}.
     """
     running = set().union(*cal.values()) if cal else set()
@@ -136,6 +145,7 @@ def write_timetable(out: Path, g, per_trip: dict, trips: dict, gmap: dict, publi
         seq: list[int] = []
         tms: list[int] = []
         noboard: list[bool] = []
+        plat: list[str] = []
         for (_, sid, _, pickup, _), t in zip(rows, times):
             if t is None or sid not in gmap:
                 continue
@@ -147,6 +157,7 @@ def write_timetable(out: Path, g, per_trip: dict, trips: dict, gmap: dict, publi
                 noboard[-1] = noboard[-1] and pickup == "1"
                 continue
             seq.append(i)
+            plat.append(sid)
             tms.append(max(t, tms[-1]) if tms else t)
             noboard.append(pickup == "1")
         if len(seq) < 2:
@@ -156,7 +167,7 @@ def write_timetable(out: Path, g, per_trip: dict, trips: dict, gmap: dict, publi
         nb = tuple(k for k, x in enumerate(noboard[:-1]) if x)
         key = (route_id, hs, tuple(seq), nb)
         t0 = tms[0]
-        groups[key].append((t0, svc[service_id], tuple(t - t0 for t in tms), tid))
+        groups[key].append((t0, svc[service_id], tuple(t - t0 for t in tms), tid, tuple(plat)))
 
     trip_shape, shapes = _shape_index(g)
     shape_ids: dict[str, int] = {}
@@ -182,7 +193,7 @@ def write_timetable(out: Path, g, per_trip: dict, trips: dict, gmap: dict, publi
             profiles: dict[tuple, int] = {}
             trips_out = []
             seen = set()
-            for t0, s, offs, _ in sub:
+            for t0, s, offs, *_ in sub:
                 p = profiles.setdefault(offs, len(profiles))
                 if (t0, s, p) in seen:  # doublon exact (même course publiée deux fois)
                     continue
@@ -197,6 +208,20 @@ def write_timetable(out: Path, g, per_trip: dict, trips: dict, gmap: dict, publi
             }
             if nb:
                 pat["no_board"] = list(nb)
+            # quais réels : un arrêt regroupé (tram + bus de même nom…) a une position moyenne qui peut
+            # être loin de la voie ; le guidage et le tracé utilisent alors la position du quai desservi.
+            if stop_coords:
+                plats = Counter(x[4] for x in sub).most_common(1)[0][0]
+                pl = []
+                for k, (i, sid) in enumerate(zip(seq, plats)):
+                    st = stops.get(sid) or {}
+                    if st.get("lat") is None or st.get("lon") is None:
+                        continue
+                    glat, glon = stop_coords[i]
+                    if _dist_m(glat, glon, st["lat"], st["lon"]) > PLATFORM_MIN_M:
+                        pl.append([k, round(st["lat"], 5), round(st["lon"], 5)])
+                if pl:
+                    pat["platforms"] = pl
             shp = Counter(trip_shape.get(x[3]) for x in sub).most_common(1)[0][0]
             if shp and shp in shapes:
                 if shp not in shape_ids:

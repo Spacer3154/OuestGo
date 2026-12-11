@@ -85,6 +85,8 @@ export function buildGraph(networks) {
         trips: p.trips,
         noBoard,
         shape: p.shape,
+        // quai réel quand l'arrêt regroupé (tram + bus…) en est loin : position -> { lat, lon }
+        platforms: p.platforms?.length ? new Map(p.platforms.map(([k, lat, lon]) => [k, { lat, lon }])) : null,
       });
     }
   }
@@ -317,7 +319,7 @@ function reconstruct(graph, inst, labels, arr, k, target, q) {
       const offs = p.offsets[x.prof[lab.trip]];
       const stops = [];
       const shut = q.blocked?.stops?.get(x.pi);
-      for (let pos = lab.boardPos; pos <= lab.alightPos; pos++) stops.push({ stop: p.stops[pos], time: t0 + offs[pos], pos, closed: !!shut?.has(pos) });
+      for (let pos = lab.boardPos; pos <= lab.alightPos; pos++) stops.push({ stop: p.stops[pos], time: t0 + offs[pos], pos, closed: !!shut?.has(pos), plat: p.platforms?.get(pos) || null });
       legs.push({
         mode: 'transit', pattern: p, route: p.route, net: p.net, headsign: p.headsign,
         from: p.stops[lab.boardPos], to: p.stops[lab.alightPos],
