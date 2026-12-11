@@ -91,3 +91,29 @@ La même PWA est emballée en app Android avec [Capacitor](https://capacitorjs.c
   - `ANDROID_KEYSTORE_PASSWORD` : son mot de passe (même mot de passe pour la clé).
 - **Données** : l'APK lit les horaires publiés chaque nuit sur GitHub Pages (`https://spacer3154.github.io/WestGo/data/`), avec repli sur les données embarquées au moment du build.
 - **En local** (Node 24, JDK 21, SDK Android) : `npm ci && npx cap sync android && cd android && ./gradlew assembleDebug`.
+
+### Android Auto
+
+L'APK déclare un écran Android Auto de catégorie *navigation* (bibliothèque `androidx.car.app`) :
+
+| Fichier | Rôle |
+| :--- | :--- |
+| `CarEntryService.java` / `CarNavSession.java` | Point d'entrée Android Auto (manifeste) et session |
+| `CarNavScreen.java` | Gabarit de navigation : manœuvre voiture, prochain arrêt en transports, heure d'arrivée, alertes, bouton « Arrêter », tableau de bord du véhicule |
+| `CarMap.java` | Carte dessinée sur la surface de la voiture : Plan IGN (Géoplateforme, sans clé, cache disque), tracé, zones de contrôle, incidents, position |
+| `CarHub.java` | Relais entre le guidage du téléphone (plugin `BackgroundGuidance`, `GuidanceService`) et l'écran de la voiture |
+| `CarDrive.java` | Guidage voiture natif : calage GPS sur le tracé, prochaine manœuvre, zones à venir ; prend le relais de la notification et de la voix quand le JavaScript est gelé |
+
+Le guidage reste lancé depuis le téléphone ; la voiture affiche le trajet en cours. Pour un trajet en voiture,
+le plan natif (`setNativePlan`) porte `mode: 'drive'` et une étape `{ kind: 'drive', geom: [[lat, lon]], maneuvers: [{ i, type, modifier, exit, name, text }] }`
+(format OSRM), plus `zones` (zones de contrôle de `radars.js`, jamais de position de radar) et `traffic` (`roadtraffic.js`).
+Les alertes natives à clé (`man-<n>-far`, `man-<n>-near`, `zone-<id>`) ne sont dites qu'une fois, que ce soit par le JavaScript ou par le natif.
+
+**Activer WestGo dans Android Auto** (application hors Play Store) :
+1. Sur le téléphone, ouvrir les paramètres d'Android Auto (*Paramètres → Appareils connectés → Préférences de connexion → Android Auto*).
+2. Toucher dix fois *Version* (en bas) pour débloquer les paramètres développeur, accepter.
+3. Menu ⋮ → *Paramètres pour les développeurs* → cocher **Sources inconnues**.
+4. Rebrancher le téléphone à la voiture : WestGo apparaît dans le lanceur d'Android Auto (sinon : *Personnaliser le lanceur* dans les paramètres d'Android Auto).
+
+Pour tester sans voiture : l'émulateur *Desktop Head Unit* (DHU) du SDK Android, avec une APK de test (non signée en release, tous les hôtes sont acceptés).
+

@@ -39,3 +39,7 @@
 
 # Guidage en arrière-plan : service, suivi natif (GuidanceTracker) et leurs classes internes, gardés tels quels.
 -keep class io.github.spacer3154.westgo.Guidance** { *; }
+
+# Android Auto : service déclaré dans le manifeste, session, écran, carte et relais (CarHub), gardés tels quels.
+-keep class io.github.spacer3154.westgo.Car** { *; }
+-keep class * extends androidx.car.app.CarAppService { <init>(); }

@@ -75,6 +75,8 @@ dependencies {
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     // Vigilance météo : vérification périodique en arrière-plan (VigilanceWorker)
     implementation "androidx.work:work-runtime:2.10.1"
+    // Android Auto : bibliothèque Car App (gabarit de navigation, carte sur la surface de la voiture)
+    implementation "androidx.car.app:app:1.7.0"
     implementation project(':capacitor-android')
     if (hasDiscordSdk) implementation fileTree(dir: 'discord/sdk/libs', include: ['*.jar'])
     testImplementation "junit:junit:$junitVersion"
