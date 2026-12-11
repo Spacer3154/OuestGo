@@ -17,10 +17,22 @@ import { distanceM, walkMinutes, fmtTime } from './raptor.js';
 import { getSetting, setSetting } from './db.js';
 import { setPresence, clearPresence } from './presence.js';
 import { backgroundSupported, startBackground, updateBackground, nativeAlert, nativeSilence, stopBackground, setPip } from './background.js';
+import { liveDepartures, hasLiveDepartures } from './realtime.js';
 
 const GPS_FRESH_MS = 45000;
 const ARRIVE_M = 35;
 const VOICE_KEY = 'guide-voice';
+const FOLLOW_KEY = 'guide-follow';
+// Arrêts pendant le trajet : « Arrêt en cours » dans un petit périmètre autour de l'arrêt, et l'arrêt
+// n'est compté comme passé qu'une fois dépassé d'une trentaine de mètres (pas dès l'arrivée).
+const AT_STOP_M = 30;
+const AT_STOP_MAX_M = 45;
+const PASS_M = 35;
+const LIVE_EVERY_MS = 30000;
+// Couches de position de l'app (app.js) : masquées pendant le guidage, qui dessine sa propre position
+// (sinon deux points : celui de l'app, rafraîchi moins souvent, et celui du guidage).
+const APP_ME_LAYERS = ['me-accuracy', 'me-pulse', 'me-cone', 'me'];
+const ME_LAYERS = ['itin-me-acc', 'itin-me-cone', 'itin-me'];
 
 // ---------------------------------------------------------------- géométrie
 
@@ -72,6 +84,9 @@ function bearing(a, b) {
 }
 const CARDINAL = ['le nord', 'le nord-est', 'l\'est', 'le sud-est', 'le sud', 'le sud-ouest', 'l\'ouest', 'le nord-ouest'];
 const cardinal = (deg) => CARDINAL[Math.round(deg / 45) % 8];
+
+// Mention d'arrêt : petit libellé (« Prochain arrêt », « Arrêt en cours ») au-dessus du nom.
+const stopTag = (h, label, name) => [h('small', { class: 'guide-tag' }, `${label} `), h('span', { class: 'guide-tagname' }, name)];
 
 const distLabel = (m) => (m < 1000 ? `${Math.max(10, Math.round(m / 10) * 10)} m` : `${(m / 1000).toFixed(1).replace('.', ',')} km`);
 const minLabel = (m) => (m <= 0 ? 'maintenant' : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`);
@@ -153,8 +168,13 @@ class Guidance {
     this.steps = buildSteps(o.journey, o.graph, o.from, o.to);
     this.i = 0;
     this.fix = null; // { lat, lon, accuracy, at }
-    this.follow = true;
+    this.follow = 'center'; // 'center' (nord en haut), 'nav' (suit le cap, comme un GPS) ou 'free'
+    this.followPref = 'center';
     this.firstFix = true;
+    this.heading = null;
+    this.delays = new Map(); // tronçon -> retard en minutes (temps réel)
+    this.liveAt = new Map(); // tronçon -> dernière lecture du temps réel
+    this.alightAt = 0;
     this.alerted = new Set();
     this.minDist = Infinity;
     this.progress = 0;
@@ -168,13 +188,18 @@ class Guidance {
     const now = this.nowMin();
     while (this.i < this.steps.length - 1) {
       const s = this.steps[this.i];
-      const end = s.kind === 'wait' ? s.leg.dep : s.leg.arr;
+      const end = s.kind === 'wait' ? this.dep(s.leg) : this.arr(s.leg);
       if (now < end + 1) break;
       this.i++;
     }
   }
 
   nowMin() { return (Date.now() - this.day.getTime()) / 60000; }
+
+  // Retard connu d'un tronçon (temps réel, ou bus attendu en retard lors d'un recalcul), en minutes.
+  delay(leg) { return leg?.mode === 'transit' ? (this.delays.get(leg) ?? leg.lateBy ?? 0) : 0; }
+  dep(leg) { return leg.dep + this.delay(leg); }
+  arr(leg) { return leg.arr + this.delay(leg); }
 
   get step() { return this.steps[this.i]; }
 
@@ -184,6 +209,11 @@ class Guidance {
   async start() {
     this.buildPanel();
     getSetting(VOICE_KEY).then((v) => { if (v != null) { this.voice = v && canSpeak(); this.updateVoiceBtn(); } }).catch(() => {});
+    getSetting(FOLLOW_KEY).then((v) => {
+      if (v !== 'nav' || this.stopped) return;
+      this.followPref = 'nav';
+      if (this.follow === 'center') this.setFollow('nav');
+    }).catch(() => {});
     this.startGps();
     this.timer = setInterval(() => this.tick(), 5000);
     this.keepAwake();
@@ -193,6 +223,7 @@ class Guidance {
     this.announce(true);
     this.update();
     this.updatePresence();
+    this.pollLive();
   }
 
   // Position : service Android en arrière-plan dans l'APK, sinon navigator.geolocation (app visible seulement).
@@ -278,10 +309,11 @@ class Guidance {
   setPipMode(on) {
     if (this.stopped) return;
     document.documentElement.classList.toggle('pip', on);
-    if (on) { this.follow = true; this.recenterBtn.hidden = true; }
+    if (on && this.follow === 'free') this.follow = this.followPref;
+    this.updateFollowBtns();
     this.updatePipBar();
     // la carte change de taille avec la fenêtre
-    setTimeout(() => { this.map?.resize?.(); if (on) this.recenter(); }, 150);
+    setTimeout(() => { this.map?.resize?.(); if (on) this.moveCamera(true); }, 150);
   }
 
   updatePipBar(n = this.notifText()) {
@@ -310,13 +342,21 @@ class Guidance {
     this.wakeLock = null;
     if (webSpeech()) speechSynthesis.cancel();
     clearPresence();
+    cancelAnimationFrame(this.meAnim);
     const map = this.map;
     if (map) {
       map.off('dragstart', this.onDrag);
-      for (const id of ['itin-me-acc', 'itin-me', 'itin-target']) if (map.getLayer(id)) map.removeLayer(id);
+      map.off('rotatestart', this.onDrag);
+      map.off('pitchstart', this.onDrag);
+      for (const id of [...ME_LAYERS, 'itin-target']) if (map.getLayer(id)) map.removeLayer(id);
       for (const id of ['itin-me', 'itin-target']) if (map.getSource(id)) map.removeSource(id);
+      for (const id of APP_ME_LAYERS) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', 'visible');
+      if (map.getLayer('itin-ends')) map.setFilter('itin-ends', ['in', ['get', 'kind'], ['literal', ['from', 'to']]]);
+      // carte remise à plat, nord en haut
+      try { map.easeTo({ bearing: 0, pitch: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 }, duration: 300 }); } catch { /* carte retirée */ }
     }
     this.panel?.remove();
+    this.mapBtns?.remove();
   }
 
   async keepAwake() {
@@ -330,6 +370,14 @@ class Guidance {
 
   // ---------- position
   onFix(f) {
+    const old = this.fix;
+    // cap : celui du GPS en mouvement, sinon le sens du déplacement depuis la position précédente
+    if (Number.isFinite(f.heading) && f.heading >= 0) this.heading = f.heading;
+    else if (old) {
+      const d = distanceM(old.lat, old.lon, f.lat, f.lon);
+      if (d >= Math.max(5, Math.min((f.accuracy || 0) * 0.5, 15))) this.heading = bearing(old, f);
+      else f = { ...f, lat: old.lat, lon: old.lon }; // simple tremblement du GPS : le point ne bouge pas
+    }
     this.fix = f;
     this.gpsError = null;
     this.advance();
@@ -340,6 +388,35 @@ class Guidance {
   tick() {
     this.advance();
     this.update();
+    this.pollLive();
+  }
+
+  // ---------- temps réel : retard du véhicule à prendre (ou à bord), d'après le flux TripUpdates du réseau
+  async pollLive() {
+    const s = this.step;
+    const leg = s.kind === 'wait' || s.kind === 'ride' ? s.leg : s.kind === 'walk' ? s.next : null;
+    if (!leg || !hasLiveDepartures(leg.net)) return;
+    const last = this.liveAt.get(leg) || 0;
+    if (Date.now() - last < LIVE_EVERY_MS) return;
+    this.liveAt.set(leg, Date.now());
+    // en attente : l'arrêt de montée ; à bord : l'arrêt de descente (heure d'arrivée)
+    const atEnd = s.kind === 'ride';
+    const gs = this.graph.stops[atEnd ? leg.to : leg.from];
+    const sched = atEnd ? leg.arr : leg.dep;
+    try {
+      const live = await Promise.race([liveDepartures(leg.net, gs.stop.stop_ids || [gs.stop.id]), new Promise((r) => setTimeout(() => r(null), 6000))]);
+      if (!live || this.stopped) return;
+      const now = new Date();
+      const shift = (new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() - this.day.getTime()) / 60000;
+      const hit = live
+        .filter((x) => x.routeId === leg.route.id && x.sched != null && Math.abs(x.sched + shift - sched) <= 1)
+        .sort((a, b) => Math.abs(a.sched + shift - sched) - Math.abs(b.sched + shift - sched))[0];
+      if (!hit) return;
+      const d = Math.round((hit.rel - hit.sched) * 2) / 2;
+      if (this.delays.get(leg) === d) return;
+      this.delays.set(leg, d);
+      this.update();
+    } catch { /* flux injoignable : on garde les horaires */ }
   }
 
   // Fait avancer les étapes d'après la position (ou l'heure sans GPS récent).
@@ -363,11 +440,11 @@ class Guidance {
       return d <= Math.max(ARRIVE_M, Math.min(gps.accuracy, 60));
     }
     if (s.kind === 'wait') {
-      if (!gps) return now >= s.leg.dep + 0.5;
+      if (!gps) return now >= this.dep(s.leg) + 0.5;
       // parti : on a quitté l'arrêt en suivant la ligne
       const r = progressOnPath(gps, s.pts, 0);
       const away = distanceM(gps.lat, gps.lon, s.target.lat, s.target.lon);
-      return now >= s.leg.dep - 2 && r && r.d < 150 && away > 120 && r.progress > 0.3;
+      return now >= Math.min(s.leg.dep, this.dep(s.leg)) - 2 && r && r.d < 150 && away > 120 && r.progress > 0.3;
     }
     if (s.kind === 'ride') {
       const n = s.pts.length;
@@ -377,14 +454,47 @@ class Guidance {
         if (r && r.d < Math.max(300, gps.accuracy * 2)) p = Math.max(p, r.progress);
         this.offLine = !r || r.d > 600;
       } else {
-        p = Math.max(p, progressByTime(now, s.pts));
+        p = Math.max(p, progressByTime(now - this.delay(s.leg), s.pts));
         this.offLine = false;
       }
       this.progress = p;
-      const dEnd = gps ? distanceM(gps.lat, gps.lon, s.target.lat, s.target.lon) : Infinity;
-      return p >= n - 1.1 || dEnd < 40 || (!gps && now >= s.leg.arr + 1);
+      if (!gps) return now >= this.arr(s.leg) + 1;
+      // arrêt de descente : « Descendez ici » tant qu'on y est, étape suivante une fois qu'on s'en éloigne
+      const dEnd = distanceM(gps.lat, gps.lon, s.target.lat, s.target.lon);
+      const radius = this.stopRadius(gps);
+      if (dEnd <= radius || p >= n - 1) this.alightAt ||= Date.now();
+      return !!this.alightAt && (dEnd > radius + 20 || Date.now() - this.alightAt > 120000);
     }
     return false;
+  }
+
+  stopRadius(gps) { return Math.min(AT_STOP_MAX_M, Math.max(AT_STOP_M, (gps?.accuracy || 0) * 0.6)); }
+
+  // Pendant le trajet : prochain arrêt (indice dans s.pts), à l'arrêt ou non, et arrêts restants.
+  // L'arrêt atteint reste « en cours » jusqu'à ce qu'on l'ait dépassé de PASS_M (ou quitté son périmètre).
+  stopState() {
+    const s = this.step;
+    const n = s.pts.length;
+    const gps = this.gpsFresh() ? this.fix : null;
+    s.seg ||= s.pts.slice(0, -1).map((a, k) => distanceM(a.lat, a.lon, s.pts[k + 1].lat, s.pts[k + 1].lon));
+    const p = Math.max(0, Math.min(n - 1, this.progress));
+    const k = Math.floor(p);
+    let next = k;
+    let atStop;
+    if (k < n - 1) {
+      const seg = s.seg[k] || 0;
+      const past = (p - k) * seg;
+      const passM = Math.min(PASS_M, seg * 0.4);
+      const dK = gps ? distanceM(gps.lat, gps.lon, s.pts[k].lat, s.pts[k].lon) : Infinity;
+      if (past >= passM || (gps && past > 5 && dK > this.stopRadius(gps))) next = k + 1;
+    }
+    if (gps) {
+      const t = s.pts[next];
+      atStop = distanceM(gps.lat, gps.lon, t.lat, t.lon) <= this.stopRadius(gps);
+    } else atStop = Math.abs(p - next) < 0.06;
+    if (this.alightAt) { next = n - 1; atStop = true; }
+    const left = Math.max(0, Math.min(n - 1, atStop ? n - 1 - next : n - next));
+    return { next, atStop, left, n };
   }
 
   next(auto = false) {
@@ -402,12 +512,14 @@ class Guidance {
   onStepChange(auto) {
     this.minDist = Infinity;
     this.progress = 0;
+    this.alightAt = 0;
     this.offLine = false;
     this.announce(auto);
     this.updatePresence();
     this.drawTarget();
     this.buildSiv();
     this.update();
+    this.pollLive();
   }
 
   // Message vocal / vibration au changement d'étape et à l'approche de la descente.
@@ -474,18 +586,34 @@ class Guidance {
         map.addLayer({ id: 'itin-target', type: 'circle', source: 'itin-target',
           paint: { 'circle-radius': 14, 'circle-color': 'rgba(91, 227, 143, .25)', 'circle-stroke-color': '#16a34a', 'circle-stroke-width': 3 } });
       }
-      if (!map.getLayer('itin-me-acc')) {
+      if (!map.getLayer('itin-me')) {
+        // une seule position : point bleu cerclé de blanc, halo de précision et cône du cap
         map.addLayer({ id: 'itin-me-acc', type: 'circle', source: 'itin-me',
           paint: { 'circle-radius': ['interpolate', ['exponential', 2], ['zoom'], 10, ['/', ['get', 'acc'], 150], 20, ['*', ['get', 'acc'], 6.6]],
-            'circle-color': 'rgba(37, 99, 235, .15)', 'circle-stroke-width': 0 } });
-        map.addLayer({ id: 'itin-me', type: 'circle', source: 'itin-me',
-          paint: { 'circle-radius': 8, 'circle-color': '#2563eb', 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 3 } });
+            'circle-color': 'rgba(37, 99, 235, .15)', 'circle-stroke-width': 0, 'circle-pitch-alignment': 'map' } });
+        const sym = { 'icon-allow-overlap': true, 'icon-ignore-placement': true };
+        if (map.hasImage('me-cone')) {
+          map.addLayer({ id: 'itin-me-cone', type: 'symbol', source: 'itin-me', filter: ['>=', ['get', 'hdg'], 0],
+            layout: { ...sym, 'icon-image': 'me-cone', 'icon-rotate': ['get', 'hdg'], 'icon-rotation-alignment': 'map', 'icon-pitch-alignment': 'map', 'icon-anchor': 'bottom', 'icon-offset': [0, 6] } });
+        }
+        if (map.hasImage('me-dot')) {
+          map.addLayer({ id: 'itin-me', type: 'symbol', source: 'itin-me', layout: { ...sym, 'icon-image': 'me-dot' } });
+        } else {
+          map.addLayer({ id: 'itin-me', type: 'circle', source: 'itin-me',
+            paint: { 'circle-radius': 8, 'circle-color': '#2563eb', 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 3 } });
+        }
       }
+      // pas de second point : celui de l'app et le point de départ « Ma position » sont masqués
+      for (const id of APP_ME_LAYERS) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', 'none');
+      if (this.from?.kind === 'position' && map.getLayer('itin-ends')) map.setFilter('itin-ends', ['==', ['get', 'kind'], 'to']);
       this.drawTarget();
-      this.drawMe();
+      this.drawMe(true);
     };
-    this.onDrag = (e) => { if (e.originalEvent) { this.follow = false; this.recenterBtn.hidden = false; } };
+    // la carte bougée à la main quitte le suivi (les boutons Recentrer / Suivre le rétablissent)
+    this.onDrag = (e) => { if (e.originalEvent && this.follow !== 'free') { this.follow = 'free'; this.updateFollowBtns(); } };
     map.on('dragstart', this.onDrag);
+    map.on('rotatestart', this.onDrag);
+    map.on('pitchstart', this.onDrag);
     whenStyleReady(map, ready);
   }
 
@@ -494,28 +622,97 @@ class Guidance {
     if (!src) return;
     const t = this.step.target;
     src.setData({ type: 'FeatureCollection', features: t ? [{ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: [t.lon, t.lat] } }] : [] });
-    if (!this.fix && t && this.follow) this.map.easeTo({ center: [t.lon, t.lat], zoom: Math.max(this.map.getZoom(), 15), duration: 500 });
+    if (!this.fix && t && this.follow !== 'free') this.map.easeTo({ center: [t.lon, t.lat], zoom: Math.max(this.map.getZoom(), 15), duration: 500 });
   }
 
-  drawMe() {
+  // Cap à afficher / suivre : celui du GPS, sinon la direction de la prochaine cible (arrêt, point de marche).
+  navHeading() {
+    if (this.heading != null) return this.heading;
+    const s = this.step;
+    const f = this.fix;
+    if (!f) return null;
+    let t = s.target;
+    if (s.kind === 'ride') t = s.pts[Math.min(s.pts.length - 1, this.stopState().next)];
+    return t && distanceM(f.lat, f.lon, t.lat, t.lon) > 15 ? bearing(f, t) : null;
+  }
+
+  // Position affichée : glisse en douceur d'un relevé GPS au suivant (pas de saut ni de double point).
+  drawMe(instant = false) {
     const map = this.map;
     const f = this.fix;
     const src = map?.getSource('itin-me');
     if (!src || !f) return;
-    src.setData({ type: 'FeatureCollection', features: [{ type: 'Feature', properties: { acc: Math.min(f.accuracy, 500) }, geometry: { type: 'Point', coordinates: [f.lon, f.lat] } }] });
-    if (!this.follow) return;
-    // on garde le zoom choisi par l'utilisateur : seul le centre suit la position
-    if (this.firstFix) {
-      this.firstFix = false;
-      map.jumpTo({ center: [f.lon, f.lat], zoom: Math.max(map.getZoom(), 16) });
-    } else map.easeTo({ center: [f.lon, f.lat], duration: 600 });
+    const to = { lat: f.lat, lon: f.lon };
+    const from = this.shown && !instant ? { ...this.shown } : to;
+    const acc = Math.min(f.accuracy, 500);
+    const hdg = this.heading ?? -1;
+    cancelAnimationFrame(this.meAnim);
+    const t0 = performance.now();
+    const dur = from === to || distanceM(from.lat, from.lon, to.lat, to.lon) > 500 ? 0 : 900;
+    const frame = (now) => {
+      if (this.stopped) return;
+      const k = dur ? Math.min(1, (now - t0) / dur) : 1;
+      const e = k * (2 - k);
+      this.shown = { lat: from.lat + (to.lat - from.lat) * e, lon: from.lon + (to.lon - from.lon) * e };
+      src.setData({ type: 'FeatureCollection', features: [{ type: 'Feature', properties: { acc, hdg }, geometry: { type: 'Point', coordinates: [this.shown.lon, this.shown.lat] } }] });
+      if (k < 1) this.meAnim = requestAnimationFrame(frame);
+    };
+    frame(t0);
+    this.moveCamera(this.firstFix);
+    this.firstFix = false;
   }
 
-  recenter() {
-    this.follow = true;
-    this.recenterBtn.hidden = true;
-    const f = this.fix || this.step.target;
-    if (f && this.map) this.map.easeTo({ center: [f.lon, f.lat], zoom: Math.max(this.map.getZoom(), 15), duration: 500 });
+  // Caméra selon le mode : 'center' = centrée nord en haut (zoom de l'utilisateur gardé),
+  // 'nav' = comme un GPS : carte tournée dans le sens de la marche, inclinée, position en bas de l'écran.
+  moveCamera(jump = false) {
+    const map = this.map;
+    const f = this.fix;
+    if (!map || !f || this.follow === 'free') return;
+    const center = [f.lon, f.lat];
+    const opts = { center, duration: jump ? 0 : 900, easing: (t) => t };
+    if (this.follow === 'nav') {
+      const hdg = this.navHeading();
+      const hgt = map.getContainer().clientHeight || 400;
+      Object.assign(opts, { pitch: 50, zoom: jump || this.navZoomPending ? 17 : map.getZoom(), padding: { top: Math.round(hgt * 0.38), bottom: 0, left: 0, right: 0 } });
+      if (hdg != null) opts.bearing = hdg;
+      this.navZoomPending = false;
+    } else {
+      Object.assign(opts, { bearing: 0, pitch: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 } });
+      if (jump) opts.zoom = Math.max(map.getZoom(), 16);
+    }
+    map.easeTo(opts);
+  }
+
+  setFollow(mode) {
+    const was = this.follow;
+    this.follow = mode;
+    if (mode !== 'free') {
+      this.followPref = mode;
+      setSetting(FOLLOW_KEY, mode).catch(() => {});
+    }
+    if (mode === 'nav' && was !== 'nav') this.navZoomPending = true;
+    this.updateFollowBtns();
+    if (!this.map) return;
+    if (this.fix) this.moveCamera(false);
+    else if (this.step.target) {
+      const t = this.step.target;
+      this.map.easeTo({ center: [t.lon, t.lat], zoom: Math.max(this.map.getZoom(), 15), bearing: 0, pitch: 0, duration: 500 });
+    }
+  }
+
+  // Recentrer : revient sur la position (dans le mode de suivi choisi en dernier).
+  recenter() { this.setFollow(this.follow === 'free' ? this.followPref : this.follow); }
+
+  // Suivre : bascule entre le suivi GPS (cap en haut) et la vue centrée nord en haut.
+  toggleNav() { this.setFollow(this.follow === 'nav' ? 'center' : 'nav'); }
+
+  updateFollowBtns() {
+    if (!this.recenterBtn) return;
+    this.recenterBtn.hidden = this.follow !== 'free';
+    const on = this.follow === 'nav';
+    this.followBtn.classList.toggle('on', on);
+    this.followBtn.setAttribute('aria-pressed', String(on));
+    this.followBtn.textContent = on ? '➤ Suivi GPS' : '➤ Suivre';
   }
 
   // ---------- panneau
@@ -525,9 +722,11 @@ class Guidance {
     this.list = h('ol', { class: 'guide-list' });
     this.voiceBtn = h('button', { class: 'guide-tool', type: 'button', onclick: () => this.toggleVoice() });
     this.siv = h('div', { class: 'guide-siv', hidden: true, 'aria-hidden': 'true' });
-    this.recenterBtn = h('button', { class: 'guide-recenter', type: 'button', hidden: true, onclick: () => this.recenter() }, '◎ Recentrer');
+    this.recenterBtn = h('button', { class: 'guide-mapbtn', type: 'button', hidden: true, onclick: () => this.recenter() }, '◎ Recentrer');
+    this.followBtn = h('button', { class: 'guide-mapbtn guide-follow', type: 'button', 'aria-pressed': 'false', onclick: () => this.toggleNav() }, '➤ Suivre');
+    // boutons posés sur la carte (dans le panneau, qui défile, ils étaient rognés)
+    this.mapBtns = h('div', { class: 'guide-mapbtns' }, this.recenterBtn, this.followBtn);
     this.panel = h('div', { class: 'guide' },
-      this.recenterBtn,
       h('div', { class: 'guide-bar' },
         h('button', { class: 'guide-tool', type: 'button', 'aria-label': 'Étape précédente', onclick: () => this.prev() }, '‹'),
         h('span', { class: 'guide-count' }),
@@ -538,8 +737,11 @@ class Guidance {
       this.siv,
       h('details', { class: 'guide-more' }, h('summary', {}, 'Tout le trajet'), this.list));
     this.updateVoiceBtn();
+    this.updateFollowBtns();
     this.pipBar = h('div', { class: 'guide-pip', 'aria-hidden': 'true' });
     this.host.append(this.panel, this.pipBar);
+    const holder = this.host.querySelector(':scope > .itin-map');
+    if (holder && this.map) holder.append(this.mapBtns);
     this.buildSiv();
   }
 
@@ -556,6 +758,7 @@ class Guidance {
     const last = s.pts.length - 1;
     this.sivItems = s.pts.map((p, k) => h('li', { class: `siv-stop${k === last ? ' siv-alight' : ''}${k === 0 ? ' siv-board' : ''}` },
       h('span', { class: 'siv-dot' }),
+      h('span', { class: 'siv-tag' }),
       h('span', { class: 'siv-name' }, p.name),
       h('span', { class: 'siv-time' }, k === last ? `Descente · ${fmtTime(p.time)}` : fmtTime(p.time))));
     this.sivList = h('ol', { class: 'siv-list' }, this.sivItems);
@@ -563,6 +766,7 @@ class Guidance {
     this.siv.replaceChildren(this.sivList);
     this.siv.hidden = false;
     this.sivCur = -1;
+    this.sivKey = '';
     this.sivList.style.transition = 'none';
     requestAnimationFrame(() => { this.updateSiv(); requestAnimationFrame(() => { if (this.sivList) this.sivList.style.transition = ''; }); });
   }
@@ -571,13 +775,20 @@ class Guidance {
     const s = this.step;
     if (!this.sivItems || (s.kind !== 'wait' && s.kind !== 'ride')) return;
     const n = this.sivItems.length;
-    const cur = s.kind === 'wait' ? 0 : Math.min(n - 1, Math.floor(this.progress + 0.1) + 1);
-    if (cur === this.sivCur) return;
+    const st = s.kind === 'ride' ? this.stopState() : { next: 0, atStop: true };
+    const cur = Math.min(n - 1, st.next);
+    const tag = st.atStop ? 'Arrêt en cours' : 'Prochain arrêt';
+    const key = `${cur}|${tag}`;
+    if (key === this.sivKey) return;
+    const moved = cur !== this.sivCur;
+    this.sivKey = key;
     this.sivCur = cur;
     this.sivItems.forEach((li, k) => {
       li.classList.toggle('siv-passed', k < cur);
       li.classList.toggle('siv-next', k === cur);
+      li.querySelector('.siv-tag').textContent = k === cur ? tag : '';
     });
+    if (!moved) return;
     // centre le prochain arrêt (les tailles changent par transform : la mise en page reste stable)
     const li = this.sivItems[cur];
     const y = li.offsetTop + li.offsetHeight / 2 - this.siv.clientHeight / 2;
@@ -615,8 +826,8 @@ class Guidance {
         m.big = distLabel(d * 1.15);
         m.lines.push(`Environ ${minLabel(left)} à pied, vers ${cardinal(bearing(gps, s.target))}`);
         if (s.next) {
-          const margin = Math.floor(s.next.dep - now - left);
-          m.lines.push([...route(s.next), ` à ${fmtTime(s.next.dep)}`]);
+          const margin = Math.floor(this.dep(s.next) - now - left);
+          m.lines.push([...route(s.next), ` à ${fmtTime(this.dep(s.next))}`, this.delay(s.next) >= 1 ? ` (retard ${Math.round(this.delay(s.next))} min)` : '']);
           if (margin < 0) { m.tone = 'risk'; m.lines.push('Pressez le pas : le départ est très proche.'); } else m.lines.push(`Marge : ${minLabel(margin)}`);
         }
         if (d > 250 && d > this.minDist + 200) {
@@ -626,34 +837,50 @@ class Guidance {
         }
       } else {
         m.big = distLabel(s.leg.dist * 1.25);
-        if (s.next) m.lines.push([...route(s.next), ` à ${fmtTime(s.next.dep)}`]);
+        if (s.next) m.lines.push([...route(s.next), ` à ${fmtTime(this.dep(s.next))}`, this.delay(s.next) >= 1 ? ` (retard ${Math.round(this.delay(s.next))} min)` : '']);
       }
     } else if (s.kind === 'wait') {
-      const left = Math.ceil(s.leg.dep - now);
+      const dep = this.dep(s.leg);
+      const late = this.delay(s.leg);
+      const left = Math.ceil(dep - now);
       m.icon = this.ui.ICON[s.leg.route.type] || '🚌';
       m.title = ['Prenez ', ...route(s.leg)];
       m.big = left <= 0 ? 'Départ' : `${minLabel(left)}`;
       m.lines.push(`À ${s.target.name}, départ prévu ${fmtTime(s.leg.dep)}`);
+      const live = this.delays.has(s.leg);
+      if (late >= 1) m.lines.push(`${live ? 'Temps réel' : 'Bus attendu'} : retard de ${Math.round(late)} min, passage vers ${fmtTime(dep)}`);
+      else if (live && late <= -1) m.lines.push(`Temps réel : en avance, passage vers ${fmtTime(dep)}`);
+      else if (live) m.lines.push('Temps réel : à l\'heure');
       m.lines.push(`Descente à ${s.pts[s.pts.length - 1].name} (${s.pts.length - 1} arrêt${s.pts.length > 2 ? 's' : ''})`);
-      if (gps && now > s.leg.dep + 3 && distanceM(gps.lat, gps.lon, s.target.lat, s.target.lon) < 200) {
+      if (gps && now > dep + 3 && distanceM(gps.lat, gps.lon, s.target.lat, s.target.lon) < 200) {
         m.tone = 'risk';
         m.lines.push('Véhicule manqué ou en retard ?');
-        m.action = 'replan';
+        m.action = 'late';
       } else if (left <= 2) m.tone = 'warn';
       m.action ||= 'board';
     } else if (s.kind === 'ride') {
-      const n = s.pts.length;
-      const at = Math.floor(this.progress + 0.1);
-      const left = Math.max(0, n - 1 - at);
-      const nextStop = s.pts[Math.min(n - 1, at + 1)];
+      const { next, atStop, left, n } = this.stopState();
+      const here = atStop && next === n - 1;
+      const late = this.delay(s.leg);
       m.icon = this.ui.ICON[s.leg.route.type] || '🚌';
-      m.title = left <= 1 ? `Descendez au prochain arrêt : ${s.target.name}` : `Descente à ${s.target.name}`;
-      m.big = left <= 1 ? 'Prochain arrêt' : `${left} arrêts`;
-      if (left > 1) m.lines.push(`Prochain arrêt : ${nextStop.name}`);
-      m.lines.push(`Arrivée prévue ${fmtTime(s.leg.arr)}`);
+      if (here) {
+        m.title = `Descendez ici : ${s.target.name}`;
+        m.big = 'Descendez';
+      } else {
+        m.title = left <= 1 ? `Descendez au prochain arrêt : ${s.target.name}` : `Descente à ${s.target.name}`;
+        m.big = left <= 1 ? 'Prochain arrêt' : `${left} arrêt${left > 1 ? 's' : ''}`;
+      }
+      // petite mention au-dessus du nom : « Arrêt en cours » à l'arrêt, « Prochain arrêt » entre deux arrêts
+      if (!here) m.lines.push(stopTag(this.h, atStop ? 'Arrêt en cours' : 'Prochain arrêt', s.pts[next].name));
+      m.lines.push(late >= 1
+        ? `Arrivée prévue ${fmtTime(s.leg.arr + late)} (retard de ${Math.round(late)} min)`
+        : `Arrivée prévue ${fmtTime(s.leg.arr)}`);
       if (!gps) m.lines.push('Position estimée d\'après les horaires.');
       else if (this.offLine) m.lines.push('Position éloignée de la ligne : avancement estimé.');
-      if (left <= 1) {
+      if (here) {
+        m.tone = 'alert';
+        this.alert(`alight-${this.i}`, `Descendez ici : ${s.target.name}.`, { strong: true });
+      } else if (left <= 1) {
         m.tone = 'alert';
         this.alert(`alight-${this.i}`, `Descendez au prochain arrêt : ${s.target.name}.`, { strong: true });
       } else if (left === 2) {
@@ -675,6 +902,38 @@ class Guidance {
     return m;
   }
 
+  // Recalcul depuis la position. Si le véhicule attendu peut encore passer (en retard d'après le temps réel,
+  // ou pas encore venu alors qu'on est à l'arrêt), il reste proposé : le calcul ne saute pas d'office au suivant.
+  replan() {
+    if (!this.fix) return;
+    const s = this.step;
+    const now = this.nowMin();
+    const leg = s.kind === 'wait' ? s.leg : s.kind === 'walk' ? s.next : null;
+    let late = null;
+    if (leg) {
+      const gs = this.graph.stops[leg.from];
+      const live = this.delays.has(leg);
+      const atStop = distanceM(this.fix.lat, this.fix.lon, gs.lat, gs.lon) < 250;
+      // temps réel : le bus n'est pas encore passé ; sans temps réel : on est à l'arrêt et il n'est pas venu
+      let delay = null;
+      if (live && this.dep(leg) >= now - 0.5) delay = Math.max(0, this.dep(leg) - leg.dep);
+      else if (!live && s.kind === 'wait' && atStop && now - leg.dep < 30) delay = Math.max(0, Math.ceil(now - leg.dep) + 2);
+      if (delay != null) late = { netId: leg.net.id, stopId: gs.stop.id, routeId: leg.route.id, dep: leg.dep, delay, live };
+    }
+    this.onReplan({ lat: this.fix.lat, lon: this.fix.lon, late });
+  }
+
+  // « J'attends ce bus » : le bus est supposé en retard de quelques minutes de plus, le guidage reste sur ce trajet.
+  keepWaiting() {
+    const leg = this.step.leg;
+    if (!leg) return;
+    const late = Math.max(this.delay(leg), Math.ceil(this.nowMin() - leg.dep)) + 3;
+    if (this.delays.has(leg) && this.delays.get(leg) >= late) return;
+    leg.lateBy = late;
+    if (this.delays.has(leg)) this.delays.set(leg, Math.max(this.delays.get(leg), late));
+    this.update();
+  }
+
   update() {
     if (this.stopped) return;
     const { h } = this;
@@ -692,7 +951,11 @@ class Guidance {
     this.panel.querySelector('.guide-count').textContent = `Étape ${Math.min(this.i + 1, this.steps.length)} / ${this.steps.length}`;
     let action = null;
     if (m.action === 'replan') {
-      action = h('button', { class: 'guide-act', type: 'button', disabled: !this.fix, onclick: () => this.onReplan({ lat: this.fix.lat, lon: this.fix.lon }) }, 'Recalculer depuis ma position');
+      action = h('button', { class: 'guide-act', type: 'button', disabled: !this.fix, onclick: () => this.replan() }, 'Recalculer depuis ma position');
+    } else if (m.action === 'late') {
+      action = h('div', { class: 'guide-acts' },
+        h('button', { class: 'guide-act', type: 'button', disabled: !this.fix, onclick: () => this.replan() }, 'Recalculer depuis ma position'),
+        h('button', { class: 'guide-act guide-act-ghost', type: 'button', onclick: () => this.keepWaiting() }, 'J\'attends ce bus'));
     } else if (m.action === 'board') action = h('button', { class: 'guide-act guide-act-ghost', type: 'button', onclick: () => this.next() }, 'Je suis à bord');
     else if (m.action === 'done') action = h('button', { class: 'guide-act', type: 'button', onclick: () => this.onExit() }, 'Terminer');
     this.card.className = `guide-card guide-${m.tone}`;
