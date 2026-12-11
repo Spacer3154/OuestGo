@@ -375,3 +375,43 @@ html.pip .guide-mapbtns { display: none; }
 .view.itin { padding-bottom: 0; }
 .itin-summary .itin-start { display: flex; flex-direction: column; align-items: center; gap: 1px; padding-top: 10px; padding-bottom: 10px; }
 .itin-summary .itin-start small { color: inherit; font-size: .8rem; font-weight: 600; opacity: .85; }
+
+/* Voiture : personnes, modes, itinéraires voiture (docs/js/carroute.js) */
+.itin-travel { display: flex; gap: 6px; flex-wrap: wrap; }
+.itin-chip-dark { border-color: rgba(255,255,255,.45); color: #fff; padding: 5px 11px; }
+.itin-chip-dark.on { background: var(--itin-accent); border-color: var(--itin-accent); color: #0b1526; }
+.itin-pax { display: inline-flex; align-items: center; gap: 6px; }
+.itin-pax-btn { width: 30px; height: 30px; border-radius: 50%; border: 1.5px solid rgba(255,255,255,.6); background: transparent; color: #fff; font-weight: 700; line-height: 1; }
+.itin-pax-n { min-width: 1.2em; text-align: center; font-weight: 800; }
+.itin-carbox { display: grid; gap: 10px; padding: 12px 12px 0; }
+.itin-car-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+.itin-car-head h2 { font-size: 1.05rem; }
+.itin-car-profile { font-size: .85rem; color: var(--itin-muted); text-decoration: underline; text-underline-offset: 2px; }
+.itin-car-wait, .itin-car-note { margin: 0; color: var(--itin-muted); font-size: .85rem; }
+.itin-car-note a { text-decoration: underline; }
+.itin-cost { font-size: .9rem; }
+.itin-tag-soft { background: var(--itin-line); color: inherit; }
+.itin-card-car.itin-first { border-color: #3b82f6; box-shadow: 0 0 0 1px #3b82f6; }
+.itin-car-list { margin: 6px 0; padding-left: 20px; display: grid; gap: 2px; }
+.itin-car-steps { list-style: none; margin: 0; padding: 0 12px; display: grid; }
+.itin-car-step { display: flex; gap: 12px; align-items: flex-start; padding: 9px 4px; border-bottom: 1px solid var(--itin-line); }
+.itin-car-arrow { flex: none; width: 28px; text-align: center; font-size: 1.2rem; font-weight: 800; }
+.itin-elev svg { width: 100%; height: 70px; display: block; }
+.itin-muted { color: var(--itin-muted); }
+
+/* Guidage voiture (docs/js/carguide.js) */
+.cg { gap: 8px; }
+.cg-man { display: flex; gap: 14px; align-items: center; background: #0b3d91; color: #fff; border-radius: 16px; padding: 12px 14px; }
+.cg-arrow { flex: none; width: 56px; height: 56px; display: grid; place-items: center; font-size: 2.2rem; font-weight: 800; background: rgba(255,255,255,.14); border-radius: 12px; }
+.cg-man-main { display: grid; gap: 2px; min-width: 0; }
+.cg-dist { font-size: 1.8rem; font-weight: 800; line-height: 1.05; font-variant-numeric: tabular-nums; }
+.cg-text { font-size: 1.05rem; font-weight: 600; }
+.cg-then { font-size: .85rem; opacity: .85; }
+.cg-then:empty { display: none; }
+.cg-hook { border-radius: 12px; padding: 10px 12px; background: #fff7ed; color: #9a3412; font-weight: 700; border: 2px solid #f97316; }
+.cg-bottom { display: flex; align-items: center; gap: 6px; }
+.cg-times { flex: 1; display: grid; min-width: 0; }
+.cg-eta { font-size: 1.1rem; }
+.cg-left { color: var(--muted, #5b6b80); font-size: .9rem; }
+.cg-note { color: #b45309; font-size: .8rem; }
+.cg-note:empty { display: none; }
