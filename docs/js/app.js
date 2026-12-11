@@ -1105,8 +1105,7 @@ async function addRoadLayers(map) {
     const onStop = (e) => map.queryRenderedFeatures(e.point, { layers: ['stops', 'line-stops'].filter((l) => map.getLayer(l)) }).length > 0;
     const show = (text) => (e) => { const f = e.features?.[0]; if (f && !onStop(e)) toast(text(f.properties)); };
     map.on('click', 'road-traffic', show(traffic.trafficPopupText));
-    map.on('click', 'radar-zones-line', show(radars.zonePopupText));
-    map.on('click', 'radar-zones-fill', (e) => {
+    map.on('click', 'radar-zones-line', (e) => {
       if (map.queryRenderedFeatures(e.point, { layers: ['road-traffic'] }).length) return; // l'événement trafic suffit
       show(radars.zonePopupText)(e);
     });

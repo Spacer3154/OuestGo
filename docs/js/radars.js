@@ -18,7 +18,7 @@
 // API :
 //  - zonesAlong(coords) -> [{ id, kind, label, speed, startM, endM, coords }] (async) : zones sur un tracé ;
 //  - accroche de guidage voiture (roadhooks.js) : zones sur la carte, bandeau, annonce vocale à l'entrée ;
-//  - addRadarLayer(map) : zones autour de la vue sur une carte MapLibre.
+//  - addRadarLayer(map) : zones de la vue sur une carte MapLibre, tracées le long des routes.
 import { getSetting, setSetting } from './db.js';
 import { registerDriveHook } from './roadhooks.js';
 import {
@@ -259,60 +259,192 @@ export async function radarAlertsEnabled() {
 export const setRadarAlertsEnabled = (on) => setSetting('radar-alerts', !!on);
 
 // ---------------------------------------------------------------- carte
+//
+// Sur la carte générale (sans tracé d'itinéraire), une zone suit la route : le point de référence est
+// accroché à la route la plus proche des tuiles vectorielles de la carte (couche « transportation »
+// d'OpenMapTiles), puis on avance et on recule le long de cette route, de carrefour en carrefour, en
+// gardant la direction la plus droite (et la même catégorie de route), jusqu'à la longueur de la zone.
+// Sans route trouvée (tuiles pas encore chargées), la zone n'est pas dessinée : jamais de point ni de disque.
 
-const circle = ([lon, lat], r, n = 28) => {
-  const pts = [];
-  const kx = 111320 * Math.cos((lat * Math.PI) / 180);
-  for (let i = 0; i <= n; i++) {
-    const a = (i / n) * 2 * Math.PI;
-    pts.push([lon + (r * Math.cos(a)) / kx, lat + (r * Math.sin(a)) / 110540]);
-  }
-  return [pts];
-};
+const ROAD_CLASSES = ['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'minor', 'service', 'busway'];
+const CLASS_RANK = { motorway: 0, trunk: 1, primary: 2, secondary: 3, tertiary: 4, minor: 5, service: 6, busway: 6 };
 
-/** Zone d'un radar sur la carte générale (sans tracé) : disque de la longueur de la zone autour de son centre. */
-function zoneFeature(z) {
-  const props = { kind: z.kind, label: labelOf(z), speed: z.speed || 0, dir: z.dir || '', sens: z.sens || '', color: ZONE_KINDS[z.kind]?.color || '#e8710a' };
-  if (z.line) return { type: 'Feature', properties: props, geometry: { type: 'LineString', coordinates: z.line } };
-  let center = z.p;
-  let r = (z.len || 2000) / 2;
-  if (z.kind === 'carrefour') r = z.before || 250;
-  if (z.kind === 'troncon') {
-    const len = z.p2 ? distM(z.p, z.p2) : (z.len || 0);
-    if (z.p2) center = [(z.p[0] + z.p2[0]) / 2, (z.p[1] + z.p2[1]) / 2];
-    r = len / 2 + (z.margin || 700);
+/** Index des segments de route chargés dans les tuiles de la vue. */
+function roadIndex(map) {
+  const style = map.getStyle?.();
+  const src = Object.entries(style?.sources || {}).find(([, v]) => v.type === 'vector')?.[0];
+  if (!src) return null;
+  let feats = [];
+  try {
+    feats = map.querySourceFeatures(src, { sourceLayer: 'transportation', filter: ['in', ['get', 'class'], ['literal', ROAD_CLASSES]] });
+  } catch { return null; }
+  const cells = new Map();
+  const K = 500; // cases de ~0,002° (~150-200 m)
+  const key = (x, y) => `${Math.floor(x * K)}:${Math.floor(y * K)}`;
+  let n = 0;
+  const addSeg = (a, b, rank) => {
+    if (a[0] === b[0] && a[1] === b[1]) return;
+    const seg = { a, b, rank };
+    const ks = new Set([key(a[0], a[1]), key(b[0], b[1]), key((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)]);
+    for (const k of ks) { if (!cells.has(k)) cells.set(k, []); cells.get(k).push(seg); }
+    n++;
+  };
+  for (const f of feats) {
+    const rank = CLASS_RANK[f.properties?.class] ?? 7;
+    const g = f.geometry;
+    const lines = g.type === 'LineString' ? [g.coordinates] : g.type === 'MultiLineString' ? g.coordinates : [];
+    for (const line of lines) for (let i = 1; i < line.length; i++) addSeg(line[i - 1], line[i], rank);
   }
-  return { type: 'Feature', properties: props, geometry: { type: 'Polygon', coordinates: circle(center, r) } };
+  if (!n) return null;
+  const near = (p, r = 1) => {
+    const cx = Math.floor(p[0] * K); const cy = Math.floor(p[1] * K);
+    const out = new Set();
+    for (let dx = -r; dx <= r; dx++) for (let dy = -r; dy <= r; dy++) for (const sg of cells.get(`${cx + dx}:${cy + dy}`) || []) out.add(sg);
+    return out;
+  };
+  return { near };
 }
 
-/** Couche « zones de contrôle » sur une carte MapLibre (zones de la vue, à partir du zoom 9). Renvoie une fonction d'arrêt. */
+const kxOf = (lat) => 111320 * Math.cos((lat * Math.PI) / 180);
+/** Projection de p sur le segment [a, b] : { t, d (m), q (point) }. */
+function projSeg(p, a, b) {
+  const kx = kxOf(p[1]); const ky = 110540;
+  const ax = (a[0] - p[0]) * kx; const ay = (a[1] - p[1]) * ky;
+  const bx = (b[0] - p[0]) * kx; const by = (b[1] - p[1]) * ky;
+  const dx = bx - ax; const dy = by - ay;
+  const L2 = dx * dx + dy * dy;
+  const t = L2 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / L2)) : 0;
+  return { t, d: Math.hypot(ax + t * dx, ay + t * dy), q: [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])] };
+}
+
+/** Avance de `len` mètres le long des routes depuis p, cap de départ `cap`. Renvoie les points parcourus. */
+function walk(idx, p, cap, len, rank) {
+  const pts = [p];
+  let pos = p; let heading = cap; let left = len; let guard = 0;
+  let prevSeg = null;
+  while (left > 1 && guard++ < 400) {
+    // segment qui part de pos dans la direction la plus proche du cap actuel
+    let best = null;
+    for (const sg of idx.near(pos)) {
+      if (sg === prevSeg) continue;
+      const pr = projSeg(pos, sg.a, sg.b);
+      if (pr.d > 6) continue;
+      for (const [from, to] of [[sg.a, sg.b], [sg.b, sg.a]]) {
+        const end = to;
+        const remain = distM(pr.q, end);
+        if (remain < 0.5) continue;
+        const turn = capDiff(heading, bearingOf(pr.q, end));
+        if (turn > 75) continue;
+        const score = turn + Math.abs(sg.rank - rank) * 15 + pr.d;
+        if (!best || score < best.score) best = { score, q: pr.q, end, sg, remain };
+      }
+    }
+    if (!best) break;
+    const stepLen = Math.min(best.remain, left);
+    const next = stepLen < best.remain
+      ? [best.q[0] + (best.end[0] - best.q[0]) * (stepLen / best.remain), best.q[1] + (best.end[1] - best.q[1]) * (stepLen / best.remain)]
+      : best.end;
+    if (distM(pts[pts.length - 1], best.q) > 0.5) pts.push(best.q);
+    pts.push(next);
+    heading = bearingOf(best.q, best.end);
+    left -= stepLen;
+    pos = next;
+    prevSeg = best.sg;
+  }
+  return pts;
+}
+
+const bearingOf = (a, b) => {
+  const r = Math.PI / 180;
+  const y = Math.sin((b[0] - a[0]) * r) * Math.cos(b[1] * r);
+  const x = Math.cos(a[1] * r) * Math.sin(b[1] * r) - Math.sin(a[1] * r) * Math.cos(b[1] * r) * Math.cos((b[0] - a[0]) * r);
+  return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
+};
+
+/** Tracé d'une zone le long de la route, ou null si aucune route n'est trouvée près du point. */
+function roadZoneLine(idx, z) {
+  let snap = null;
+  for (const sg of idx.near(z.p, 1)) {
+    const pr = projSeg(z.p, sg.a, sg.b);
+    if (pr.d > 60) continue;
+    const score = pr.d + sg.rank * 4;
+    if (!snap || score < snap.score) snap = { score, q: pr.q, sg };
+  }
+  if (!snap) return null;
+  // sens de la route au point : celui du sens contrôlé quand il est connu
+  let cap = bearingOf(snap.sg.a, snap.sg.b);
+  const target = z.cap ?? (z.kind === 'troncon' && z.p2 ? bearingOf(z.p, z.p2) : null);
+  if (target != null && capDiff(cap, target) > 90) cap = (cap + 180) % 360;
+  let back; let fwd;
+  if (z.kind === 'carrefour') { back = z.before || 250; fwd = z.cap != null ? (z.after || 50) : (z.before || 250); }
+  else if (z.kind === 'troncon') {
+    const len = z.p2 ? Math.max(z.len || 0, distM(z.p, z.p2) * 1.1) : (z.len || 0);
+    back = z.margin || 700; fwd = len + (z.margin || 700);
+  } else { back = fwd = (z.len || 2000) / 2; }
+  const rank = snap.sg.rank;
+  const b = walk(idx, snap.q, (cap + 180) % 360, back, rank).reverse();
+  const f = walk(idx, snap.q, cap, fwd, rank);
+  const line = [...b, ...f.slice(1)];
+  return line.length >= 2 ? line.map(([x, y]) => [Math.round(x * 1e6) / 1e6, Math.round(y * 1e6) / 1e6]) : null;
+}
+
+function zoneProps(z) {
+  return { kind: z.kind, label: labelOf(z), speed: z.speed || 0, dir: z.dir || '', sens: z.sens || '', color: ZONE_KINDS[z.kind]?.color || '#e8710a' };
+}
+
+/** Couche « zones de contrôle » sur une carte MapLibre (zones de la vue, à partir du zoom 11), le long des routes. Renvoie une fonction d'arrêt. */
 export function addRadarLayer(map, { before } = {}) {
   if (map.getSource('radar-zones')) return () => {};
   map.addSource('radar-zones', { type: 'geojson', data: empty });
   map.addLayer({
-    id: 'radar-zones-fill', type: 'fill', source: 'radar-zones', minzoom: 9, filter: ['==', ['geometry-type'], 'Polygon'],
-    paint: { 'fill-color': ['get', 'color'], 'fill-opacity': 0.12 },
+    id: 'radar-zones-casing', type: 'line', source: 'radar-zones', minzoom: 11,
+    layout: { 'line-cap': 'round', 'line-join': 'round' },
+    paint: { 'line-color': '#ffffff', 'line-width': ['interpolate', ['linear'], ['zoom'], 11, 6, 16, 14], 'line-opacity': 0.8 },
   }, before);
   map.addLayer({
-    id: 'radar-zones-line', type: 'line', source: 'radar-zones', minzoom: 9,
-    paint: { 'line-color': ['get', 'color'], 'line-width': ['case', ['==', ['geometry-type'], 'LineString'], 5, 1.5], 'line-opacity': 0.6 },
+    id: 'radar-zones-line', type: 'line', source: 'radar-zones', minzoom: 11,
+    layout: { 'line-cap': 'round', 'line-join': 'round' },
+    paint: { 'line-color': ['get', 'color'], 'line-width': ['interpolate', ['linear'], ['zoom'], 11, 4, 16, 10], 'line-opacity': 0.75 },
   }, before);
+  const done = new Map(); // id -> { zoom, feature } : tracé gardé, refait en zoomant (tuiles plus précises)
   let alive = true;
+  let busy = false;
   const update = async () => {
-    if (!alive) return;
-    if (map.getZoom() < 9) { map.getSource('radar-zones')?.setData(empty); return; }
-    const data = await loadRadars();
-    const b = map.getBounds();
-    const view = [b.getWest() - 0.05, b.getSouth() - 0.05, b.getEast() + 0.05, b.getNorth() + 0.05];
-    const inView = (p) => p[0] >= view[0] && p[0] <= view[2] && p[1] >= view[1] && p[1] <= view[3];
-    const features = (data?.zones || [])
-      .filter((z) => (z.line ? bboxOverlap(lineBbox(z.line), view) : z.p && inView(z.p)))
-      .map(zoneFeature);
-    map.getSource('radar-zones')?.setData({ type: 'FeatureCollection', features });
+    if (!alive || busy) return;
+    const zoom = Math.floor(map.getZoom());
+    if (zoom < 11) return;
+    busy = true;
+    try {
+      const data = await loadRadars();
+      const b = map.getBounds();
+      const view = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()];
+      const inView = (q) => q[0] >= view[0] && q[0] <= view[2] && q[1] >= view[1] && q[1] <= view[3];
+      let idx;
+      let changed = false;
+      for (const z of data?.zones || []) {
+        const id = z.id;
+        const prev = done.get(id);
+        if (z.line) {
+          if (!prev && bboxOverlap(lineBbox(z.line), view)) {
+            done.set(id, { zoom: 99, feature: { type: 'Feature', properties: zoneProps(z), geometry: { type: 'LineString', coordinates: z.line } } });
+            changed = true;
+          }
+          continue;
+        }
+        if (!z.p || !inView(z.p) || (prev && (prev.zoom >= Math.min(zoom, 14)))) continue;
+        idx ||= roadIndex(map);
+        if (!idx) break;
+        const line = roadZoneLine(idx, z);
+        if (!line) continue;
+        done.set(id, { zoom: Math.min(zoom, 14), feature: { type: 'Feature', properties: zoneProps(z), geometry: { type: 'LineString', coordinates: line } } });
+        changed = true;
+      }
+      if (changed) map.getSource('radar-zones')?.setData({ type: 'FeatureCollection', features: [...done.values()].map((d) => d.feature) });
+    } finally { busy = false; }
   };
-  map.on('moveend', update);
+  map.on('idle', update);
   update();
-  return () => { alive = false; map.off('moveend', update); };
+  return () => { alive = false; map.off('idle', update); };
 }
 
 /** Texte d'une zone de la couche (clic sur la carte). */
