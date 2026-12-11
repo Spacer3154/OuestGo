@@ -114,9 +114,6 @@
 .guide { position: relative; flex: none; max-height: 58vh; overflow-y: auto; background: var(--itin-bg, var(--bg, #fff)); color: var(--fg, #0b1526);
   border-radius: 18px 18px 0 0; box-shadow: 0 -4px 16px rgba(5,21,47,.18); padding: 10px 14px calc(14px + env(safe-area-inset-bottom)); display: grid; gap: 10px; }
 .guide button { font: inherit; cursor: pointer; }
-.guide-recenter { position: absolute; top: -52px; right: 12px; z-index: 5; border: 0; border-radius: 999px; padding: 8px 14px; font-weight: 700;
-  background: #fff; color: #0b1526; box-shadow: 0 2px 8px rgba(5,21,47,.25); }
-.guide-recenter[hidden] { display: none; }
 .guide-bar { display: flex; align-items: center; gap: 6px; }
 .guide-count { flex: 1; text-align: center; font-size: .85rem; color: var(--muted, #5b6b80); }
 .guide-tool { width: 40px; height: 40px; border-radius: 10px; border: 1.5px solid var(--line, #e3e8ef); background: transparent; color: inherit; font-size: 1.2rem; line-height: 1; }
@@ -147,7 +144,7 @@
 @media (prefers-color-scheme: dark) {
   .guide-alert { background: #450a0a; color: #fecaca; }
   .guide-alert p { color: #fecaca; }
-  .guide-recenter { background: #1e293b; color: #fff; }
+
 }
 .itin.itin-detail .itin-row, .itin.itin-detail .itin-head > .itin-go { display: none; }
 
@@ -316,3 +313,22 @@ html.pip .guide-pip-arrived { background: #166534; }
 .itin-ride-alert summary .itin-rs-chev { align-self: center; flex: none; }
 .itin-ride-alert summary { align-items: center; }
 .itin-ride { border-left: 0; }
+
+/* ---- 0.2.22 : guidage — boutons Recentrer / Suivre, mentions d'arrêt, retard ---- */
+.guide-mapbtns { position: absolute; left: 12px; bottom: 14px; z-index: 5; display: flex; gap: 8px; }
+.guide-mapbtn { border: 0; border-radius: 999px; padding: 9px 14px; font-weight: 700; background: #fff; color: #0b1526; box-shadow: 0 2px 8px rgba(5,21,47,.25); }
+.guide-mapbtn[hidden] { display: none; }
+.guide-follow.on { background: #2563eb; color: #fff; }
+html.pip .guide-mapbtns { display: none; }
+.guide-card p:has(> .guide-tag) { display: grid; gap: 0; }
+.guide-tag { font-size: .7rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--itin-accent, #16a34a); }
+.guide-tagname { font-size: 1.05rem; font-weight: 700; color: var(--fg, #0b1526); }
+.guide-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.siv-tag { position: absolute; left: 68px; top: 0; font-size: .58rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--itin-accent, #5be38f); pointer-events: none; }
+.itin-tag-late { background: #fef3c7; color: #92400e; }
+@media (prefers-color-scheme: dark) {
+  .guide-mapbtn { background: #1e293b; color: #fff; }
+  .guide-follow.on { background: #2563eb; }
+  .guide-tagname { color: #fff; }
+  .itin-tag-late { background: #451a03; color: #fde68a; }
+}
