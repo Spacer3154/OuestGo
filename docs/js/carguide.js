@@ -15,7 +15,7 @@ import { setPresence, clearPresence } from './presence.js';
 import { backgroundSupported, startBackground, updateBackground, setNativePlan, nativeAlert, nativeSilence, stopBackground } from './background.js';
 import { whenStyleReady } from './guidance.js';
 import { driveHooks, roadEvents } from './roadhooks.js';
-import { fastestRoute, locate, maneuverArrow, maneuverText, cumulative, dist, project, sample } from './carroute.js';
+import { fastestRoute, limitAt, locate, maneuverArrow, maneuverText, cumulative, dist, project, sample } from './carroute.js';
 
 const VOICE_KEY = 'guide-voice';
 const OFF_ROUTE_M = 50;
@@ -180,6 +180,7 @@ class CarGuidance {
       this.heading = ((Math.atan2(y, x) / r) + 360) % 360;
     }
     if (!Number.isFinite(f.speed) && old && f.at > old.at) f.speed = dist([old.lon, old.lat], p) / ((f.at - old.at) / 1000);
+    if (f.speed > 70) f.speed = null; // > 250 km/h : saut du GPS, pas une vitesse
     this.fix = f;
     this.gpsError = null;
     const loc = locate(p, this.route.coords, this.route.cum, this.segI);
@@ -195,10 +196,29 @@ class CarGuidance {
     this.updatePace();
     if (this.offCount >= 3 && !this.rerouting) this.reroute('off');
     if (this.total - this.along < ARRIVE_M || dist(p, [this.to.lon, this.to.lat]) < ARRIVE_M) this.arrive();
+    this.checkSpeed();
     driveHooks('position', { lat: f.lat, lon: f.lon, speed: Number.isFinite(f.speed) ? f.speed : null, heading: this.heading, accuracy: f.accuracy, progressM: this.along });
     this.announce();
     this.update();
     this.drawMe();
+  }
+
+  // Vitesse et limitation (OSM, adaptée au jeune permis) : pastille rouge et rappel vocal au-delà de +5 km/h.
+  checkSpeed() {
+    const f = this.fix;
+    const young = !!this.options?.young;
+    const limit = this.offCount ? null : limitAt(this.route, this.segI, young);
+    const kmh = Number.isFinite(f?.speed) ? Math.round(f.speed * 3.6) : null;
+    this.limit = limit;
+    this.kmh = kmh;
+    const over = limit && kmh != null && kmh > limit + 5;
+    if (over && !this.overSince) this.overSince = Date.now();
+    if (!over) this.overSince = 0;
+    if (over && Date.now() - this.overSince > 4000 && this.lastOverLimit !== limit) {
+      this.lastOverLimit = limit;
+      this.say(`Attention, vitesse limitée à ${limit}${young ? ' pour les jeunes conducteurs' : ''}.`, { key: `speed-${limit}-${this.segI}` });
+    }
+    if (!over && kmh != null && limit && kmh <= limit) this.lastOverLimit = null;
   }
 
   // Allure constatée : temps réel écoulé / temps prévu pour la distance parcourue (fenêtre ~2 min).
@@ -234,7 +254,7 @@ class CarGuidance {
     this.update();
     this.abort = new AbortController();
     try {
-      const r = await fastestRoute({ lat: this.fix.lat, lon: this.fix.lon }, this.to, new Date(), this.abort.signal);
+      const r = await fastestRoute({ lat: this.fix.lat, lon: this.fix.lon }, this.to, new Date(), this.abort.signal, this.options || {});
       if (this.stopped) return;
       await this.addEvents(r);
       this.alerted.clear();
@@ -264,7 +284,7 @@ class CarGuidance {
   async periodicCheck() {
     if (this.stopped || !this.fix || this.rerouting || this.total - this.along < 3000) return;
     try {
-      const alt = await fastestRoute({ lat: this.fix.lat, lon: this.fix.lon }, this.to, new Date());
+      const alt = await fastestRoute({ lat: this.fix.lat, lon: this.fix.lon }, this.to, new Date(), undefined, this.options || {});
       await this.addEvents(alt);
       if (this.stopped || this.rerouting) return;
       // événements sur notre tracé restant
@@ -372,6 +392,7 @@ class CarGuidance {
     this.hookBanner = h('div', { class: 'cg-hook', hidden: true, role: 'status' });
     this.etaEl = h('strong', { class: 'cg-eta' });
     this.leftEl = h('span', { class: 'cg-left' });
+    this.speedEl = h('div', { class: 'cg-speed', hidden: true }, h('span', { class: 'cg-kmh' }), h('span', { class: 'cg-limit' }));
     this.noteEl = h('small', { class: 'cg-note' });
     this.voiceBtn = h('button', { class: 'guide-tool', type: 'button', onclick: () => this.toggleVoice() });
     this.followBtn = h('button', { class: 'guide-tool', type: 'button', 'aria-label': 'Recentrer', title: 'Recentrer', onclick: () => { this.follow = true; this.drawMe(true); } }, '◎');
@@ -379,6 +400,7 @@ class CarGuidance {
       h('div', { class: 'cg-man' }, this.arrowEl, h('div', { class: 'cg-man-main' }, this.distEl, this.textEl, this.thenEl)),
       this.hookBanner,
       h('div', { class: 'cg-bottom' },
+        this.speedEl,
         h('div', { class: 'cg-times' }, this.etaEl, this.leftEl, this.noteEl),
         this.voiceBtn, this.followBtn,
         h('button', { class: 'guide-stop', type: 'button', onclick: () => this.onExit() }, 'Arrêter')));
@@ -426,6 +448,13 @@ class CarGuidance {
       text = `Arrivée ${clock(arrival)} · ${distLabel(left)} restants`;
     }
     this.etaEl.textContent = this.arrived ? 'Trajet terminé' : `Arrivée ${clock(arrival)}`;
+    const [kmhEl, limEl] = this.speedEl.children;
+    this.speedEl.hidden = this.arrived || (this.kmh == null && !this.limit);
+    kmhEl.textContent = this.kmh != null ? `${this.kmh}` : '–';
+    limEl.textContent = this.limit ? String(this.limit) : '';
+    limEl.hidden = !this.limit;
+    this.speedEl.classList.toggle('cg-over', !!(this.limit && this.kmh > this.limit + 5));
+    this.speedEl.classList.toggle('cg-young', !!this.options?.young);
     this.leftEl.textContent = this.arrived ? '' : `${minLabel(eta)} · ${distLabel(left)}`;
     const notes = [];
     if (this.rerouting) notes.push('Recalcul de l\'itinéraire…');
