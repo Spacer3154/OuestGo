@@ -61,6 +61,7 @@ DETAIL_TTL = 7 * 86400       # fiche d'un radar relue chaque semaine
 CSV_TTL = 24 * 3600
 OSM_TTL = 24 * 3600
 MATCH_OSM_M = 90             # un radar OSM à moins de 90 m d'un radar officiel est le même
+OSM_ONLY_BBOX = (-7.5, 45.5, 1.5, 50.5)  # radars connus d'OSM seulement : zone de la carte de l'app (Grand Ouest)
 GEOCODE_DEADLINE = [math.inf]  # heure limite du géocodage pour ce passage
 
 # ---------------------------------------------------------------- outils
@@ -673,7 +674,10 @@ def build_zones(cache: dict) -> list[dict]:
     for r in radars.values():
         if r.get("lat") is not None:
             known.add(r["lat"], r["lon"], True)
+    w, so, e, n = OSM_ONLY_BBOX
     for c in osm.get("cams") or []:
+        if not (w <= c["lon"] <= e and so <= c["lat"] <= n):
+            continue  # la requête OSM déborde sur les pays voisins
         if not known.near(c["lat"], c["lon"], 250):
             z = {"id": f"osm-{c['lat']:.5f},{c['lon']:.5f}", "kind": "zone", "sub": "osm",
                  "p": [round(c["lon"], 5), round(c["lat"], 5)], "len": zone_length(c["speed"], "fixe"),
@@ -687,16 +691,20 @@ def build_zones(cache: dict) -> list[dict]:
     return zones
 
 
+RUN_START = time.time()
+
+
 def refresh_sources(cache: dict, budget_s: float) -> None:
     t0, now = time.time(), now_ts()
 
-    if now - cache.get("sr_list", {}).get("t", 0) > LIST_TTL:
+    if now - cache.get("sr_list", {}).get("t", 0) > LIST_TTL or not cache.get("sr_list", {}).get("items"):
         try:
             cache["sr_list"] = {"t": now, "items": fetch_sr_list()}
             print(f"carte officielle : {len(cache['sr_list']['items'])} radars et itinéraires")
         except Exception as e:  # noqa: BLE001
             print(f"carte officielle indisponible : {e}", file=sys.stderr)
-    if now - cache.get("csv", {}).get("t", 0) > CSV_TTL:
+    if now - cache.get("csv", {}).get("t", 0) > CSV_TTL or (not cache.get("csv", {}).get("items")
+                                                            and now - cache.get("csv", {}).get("t", 0) > 3600):
         try:
             cache["csv"] = {"t": now, "items": fetch_csv_radars()}
             print(f"data.gouv : {len(cache['csv']['items'])} radars fixes")
@@ -725,7 +733,7 @@ def refresh_sources(cache: dict, budget_s: float) -> None:
     todo.sort()
     done = failed = 0
     errors: dict[str, int] = {}
-    deadline = t0 + budget_s
+    deadline = max(t0 + budget_s, time.time() + 20)  # au moins quelques fiches, même après un long téléchargement OSM
     with cf.ThreadPoolExecutor(max_workers=3) as pool:
         for i in range(0, len(todo), 12):
             if time.time() > deadline:
@@ -757,7 +765,7 @@ def relay_radars(out: Path, budget_s: float) -> None:
         cache = {}
     refresh_sources(cache, budget_s)
     t_geo = time.time()
-    GEOCODE_DEADLINE[0] = t_geo + max(20, budget_s / 2)
+    GEOCODE_DEADLINE[0] = t_geo + max(15, min(budget_s / 2, RUN_START + budget_s + 60 - t_geo))
     zones = build_zones(cache)
     print(f"zones de contrôle : {len(zones)} (géocodage {time.time() - t_geo:.0f} s)")
     cache_path.write_text(json.dumps(cache, ensure_ascii=False, separators=(",", ":")), "utf-8")
