@@ -105,6 +105,7 @@ const routes = [
   [/^favoris$/, renderFavorites],
   [/^itineraire$/, renderItinerary],
   [/^ma-voiture$/, renderMyCarPage],
+  [/^stations$/, renderStations],
   [/^reseaux$/, renderNetworks],
   [/^parametres$/, renderSettings],
   [/^a-propos$/, renderAbout],
@@ -121,6 +122,7 @@ const BROWSING = [
   [/^favoris$/, 'Consulte ses favoris'],
   [/^itineraire$/, 'Prépare un itinéraire'],
   [/^ma-voiture$/, 'Règle sa voiture'],
+  [/^stations$/, 'Compare les prix des carburants'],
   [/^reseaux$/, 'Parcourt les réseaux'],
   [/^parametres$/, 'Dans les paramètres'],
 ];
@@ -196,6 +198,7 @@ const MENU = [
   ['', 'home', 'Accueil'],
   ['itineraire', 'route', 'Itinéraire'],
   ['ma-voiture', 'car', 'Ma voiture'],
+  ['stations', 'fuel', 'Stations-service'],
   ['horaires/arrets', 'clock', 'Horaires'],
   ['carte', 'map', 'Carte'],
   ['favoris', 'star', 'Favoris'],
@@ -1778,6 +1781,12 @@ async function renderItinerary(query, alive) {
     openStop: (net, stop) => go(`arret/${encodeURIComponent(net.id)}/${encodeURIComponent(stop.id)}`),
     from: await ref(query.get('depuis')),
     to: await ref(query.get('vers')),
+    // lieu quelconque (ex. « Y aller » d'une station-service) : vers-pos=lat,lon & vers-nom=…
+    toPlace: (() => {
+      const [lat, lon] = (query.get('vers-pos') || '').split(',').map(Number);
+      return Number.isFinite(lat) && Number.isFinite(lon) ? { kind: 'place', icon: '⛽', label: query.get('vers-nom') || 'Destination', lat, lon } : null;
+    })(),
+    travel: query.get('mode') || null,
   };
   await ensureMap().catch(() => {});
   if (!alive()) return;
@@ -1891,6 +1900,29 @@ async function renderMyCarPage() {
   const { renderMyCar } = await import('./mycar.js');
   const p = app.position ? { lat: app.position.lat, lon: app.position.lon } : null;
   await renderMyCar($('view'), { h, toast, position: p });
+}
+
+// ---------- Stations-service ----------
+async function renderStations(query, alive) {
+  const locBtn = actionBtn('locate', 'Ma position', async () => {
+    const p = (await locate({ fromUser: true })) || (app.position?.real ? app.position : null);
+    if (p) app.map?.easeTo({ center: [p.lon, p.lat], zoom: Math.max(app.map.getZoom(), 13) });
+  });
+  header({ title: 'Stations-service', compact: true, actions: [locBtn] });
+  const view = $('view');
+  view.classList.add('with-map');
+  const holder = h('div.map-holder');
+  view.append(holder);
+  showMapIn(holder);
+  const [map, { renderStationsPage }] = await Promise.all([ensureMap(), import('./stationspage.js')]);
+  if (!alive()) return;
+  map.resize();
+  hideStops(map);
+  await renderStationsPage({
+    view, h, map, holder, alive, go,
+    position: app.position?.real ? { lat: app.position.lat, lon: app.position.lon } : null,
+    onCleanup: (fn) => app.cleanup.push(fn),
+  });
 }
 
 // ---------- Paramètres ----------

@@ -18,6 +18,7 @@ import { journeyCo2, co2Label, carComparison, legKm, SOURCE_URL as CO2_SOURCE } 
 import { getCar, fuelPrices, tripCost, transitFare, carLabel, euros, FUELS } from './car.js';
 import { planCar, viaLabel, score as scoreCarRoutes, AVOID_OPTIONS, avoidCount } from './carroute.js';
 import { startCarGuidance } from './carguide.js';
+import { stationsAlong, FUEL_LABEL, priceLabel, freshness } from './stations.js';
 import { getSetting, setSetting } from './db.js';
 import { startGuidance, whenStyleReady } from './guidance.js';
 import { loadAlerts, hasAlertsSource } from './alerts.js';
@@ -32,8 +33,8 @@ const MODES_KEY = 'itinerary-modes';
 const PAX_KEY = 'itinerary-passengers';
 const CAR_OPTS_KEY = 'car-options'; // { toll, motorway, ferry, tunnel, young }
 const TRAVEL_MODES = [['all', 'Tous'], ['transit', '🚌 Transports'], ['car', '🚗 Voiture']];
-const CAR_LAYERS = ['itin-carp-alt', 'itin-carp-casing', 'itin-carp-line', 'itin-carp-ends'];
-const CAR_SOURCES = ['itin-carp', 'itin-carp-pts'];
+const CAR_LAYERS = ['itin-carp-alt', 'itin-carp-casing', 'itin-carp-line', 'itin-carp-ends', 'itin-carp-st', 'itin-carp-st-label'];
+const CAR_SOURCES = ['itin-carp', 'itin-carp-pts', 'itin-carp-st'];
 const SORTS = [['dep', 'Départ'], ['dur', 'Plus rapide'], ['transfers', 'Moins de changements'], ['walk', 'Moins de marche']];
 
 // Libellé d'une correspondance (voir transferChecks)
@@ -211,7 +212,7 @@ class ItineraryView {
       h('span', { 'aria-hidden': 'true' }, '👥'), paxBtn(-1, 'Une personne de moins', '−'), this.paxLabel, paxBtn(1, 'Une personne de plus', '+'));
     this.travelBox = h('div', { class: 'itin-travel', role: 'radiogroup', 'aria-label': 'Modes de transport' });
     this.drawTravel();
-    getSetting(MODES_KEY).then((v) => { if (v && v !== this.travel) { this.travel = v; this.drawTravel(); } }).catch(() => {});
+    getSetting(MODES_KEY).then((v) => { if (v && v !== this.travel && !this.ctx.travel) { this.travel = v; this.drawTravel(); } }).catch(() => {});
     getSetting(PAX_KEY).then((v) => { if (v > 1) this.setPassengers(v, { silent: true }); }).catch(() => {});
     this.carBox = h('div', { class: 'itin-carbox', hidden: true });
     this.carOpts = {};
@@ -638,6 +639,7 @@ class ItineraryView {
     }
     this.carBox.replaceChildren(...out);
     this.showLists();
+    this.drawStations([]);
     if (this.travel === 'car' && routes.length) this.drawCarOnMap(routes[0], { fit: false });
   }
 
@@ -734,6 +736,7 @@ class ItineraryView {
       evs.length ? h('details', { class: 'itin-ride-alert', open: true },
         h('summary', {}, h('span', { 'aria-hidden': 'true' }, '⚠'), h('span', {}, `Sur la route : ${evs.length} événement${evs.length > 1 ? 's' : ''}`), h('span', { class: 'itin-rs-chev', 'aria-hidden': 'true' })),
         h('ul', { class: 'itin-car-list' }, evs)) : null,
+      this.stationsBox(r),
       h('div', { class: 'itin-co2' }, h('span', { 'aria-hidden': 'true' }, '🌱'), ` ${co2Label(c.kg)} CO₂e pour la voiture, soit ${co2Label(c.kgPerPerson)} par personne`),
       h('h2', { class: 'itin-trip-title' }, 'Étapes du trajet'),
       h('ol', { class: 'itin-car-steps' }, steps),
@@ -742,6 +745,44 @@ class ItineraryView {
     const draw = () => this.drawCarOnMap(r, { fit: true });
     if (this.mapSlot) this.showMapOnly({ into: this.mapSlot }).then(draw).catch(() => {});
     else draw();
+  }
+
+  // Stations-service à moins d'1 km du tracé, les moins chères pour le carburant de la voiture
+  stationsBox(r) {
+    const car = this.car;
+    if (car?.powertrain === 'elec') return null;
+    const fuel = car ? (car.powertrain === 'bicarbu' && car.useFuel2 ? car.fuel2 : car.fuel) : 'e10';
+    if (!FUEL_LABEL[fuel]) return null;
+    const list = h('ol', { class: 'itin-car-list itin-st-list' }, h('li', { class: 'itin-muted' }, 'Recherche des stations…'));
+    const box = h('details', { class: 'itin-co2-box' },
+      h('summary', {}, h('span', { 'aria-hidden': 'true' }, '⛽'), h('span', {}, `Stations sur le trajet (${FUEL_LABEL[fuel]})`), h('span', { class: 'itin-rs-chev', 'aria-hidden': 'true' })),
+      list, h('p', { class: 'itin-muted' }, 'À moins d\'1 km de l\'itinéraire, les moins chères d\'abord. Prix officiels prix-carburants.gouv.fr.'));
+    stationsAlong(r, fuel, 1).then((st) => {
+      if (!box.isConnected && !list.isConnected) return;
+      const top = st.slice(0, 6);
+      list.replaceChildren(...(top.length ? top.map((s, k) => h('li', {},
+        h('strong', {}, priceLabel(s.price)), ` · ${s.address || 'Station'}, ${s.city}`,
+        h('small', { class: 'itin-muted' }, ` · au km ${Math.round(s.alongM / 1000)}${s.offM > 150 ? ` (détour ${distLabel(s.offM * 2)})` : ''} · ${freshness(s.updated[fuel])}`),
+        k === 0 && this.car ? h('small', { class: 'itin-muted' }, ` · plein de 40 L : ${euros(s.price * 40)}`) : null))
+        : [h('li', { class: 'itin-muted' }, 'Aucune station trouvée le long du trajet.')]));
+      if (top.length) box.querySelector('summary span:nth-child(2)').textContent = `Stations sur le trajet (${FUEL_LABEL[fuel]}) · dès ${priceLabel(top[0].price)}`;
+      this.drawStations(top);
+    }).catch(() => list.replaceChildren(h('li', { class: 'itin-muted' }, 'Prix des carburants indisponibles pour le moment.')));
+    return box;
+  }
+
+  drawStations(list) {
+    const map = this.ctx.map;
+    if (!map) return;
+    const data = { type: 'FeatureCollection', features: list.map((s) => ({ type: 'Feature', properties: { price: s.price.toFixed(3).replace('.', ',') }, geometry: { type: 'Point', coordinates: [s.lon, s.lat] } })) };
+    whenStyleReady(map, () => {
+      if (map.getSource('itin-carp-st')) { map.getSource('itin-carp-st').setData(data); return; }
+      map.addSource('itin-carp-st', { type: 'geojson', data });
+      map.addLayer({ id: 'itin-carp-st', type: 'circle', source: 'itin-carp-st', paint: { 'circle-radius': 6, 'circle-color': '#f59e0b', 'circle-stroke-color': '#fff', 'circle-stroke-width': 2 } });
+      map.addLayer({ id: 'itin-carp-st-label', type: 'symbol', source: 'itin-carp-st', minzoom: 10,
+        layout: { 'text-field': ['concat', '⛽ ', ['get', 'price']], 'text-font': ['Noto Sans Regular'], 'text-size': 11, 'text-offset': [0, -1.2], 'text-optional': true },
+        paint: { 'text-color': '#92400e', 'text-halo-color': '#fff', 'text-halo-width': 1.5 } });
+    });
   }
 
   // Carte sans trajet en transports (le détail voiture dessine ses propres couches)
@@ -1296,6 +1337,8 @@ export async function openItinerary(container, ctx = {}) {
   if (ctx.from) view.setPlace('from', asPlace(ctx.from));
   else if (ctx.position || 'geolocation' in navigator) view.setPlace('from', { kind: 'position', label: 'Ma position', pending: true });
   if (ctx.to) view.setPlace('to', asPlace(ctx.to));
+  else if (ctx.toPlace) view.setPlace('to', ctx.toPlace);
+  if (ctx.travel && TRAVEL_MODES.some(([k]) => k === ctx.travel)) { view.travel = ctx.travel; view.drawTravel(); }
   if (view.from && view.to) view.search();
   else (view.from ? view.toInput : view.fromInput).focus();
   return {
