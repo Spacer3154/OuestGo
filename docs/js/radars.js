@@ -178,6 +178,10 @@ export async function zonesAlong(coords, { chantiers = true } = {}) {
 
 // ---------------------------------------------------------------- guidage voiture
 
+// Jeune permis (ctx.young) : 130 -> 110, 110 -> 100, 90 -> 80 km/h.
+const YOUNG = { 130: 110, 110: 100, 90: 80 };
+const speedFor = (z) => (z.speed && drive.ctx?.young ? YOUNG[z.speed] || z.speed : z.speed);
+
 const drive = { ctx: null, route: null, zones: [], inside: null, said: new Set(), seq: 0 };
 const empty = { type: 'FeatureCollection', features: [] };
 
@@ -233,12 +237,13 @@ registerDriveHook({
       const key = `zone-${z.id}`;
       if (!drive.said.has(key)) {
         drive.said.add(key);
-        const limit = z.speed ? ` Vitesse limitée à ${z.speed}.` : '';
+        const sp = speedFor(z);
+        const limit = sp ? ` Vitesse limitée à ${sp}.` : '';
         drive.ctx?.speak?.(`${z.label}.${limit}`, key);
       }
     }
     drive.inside = z;
-    drive.ctx?.banner?.(z ? zoneBanner(z, z.endM - m, kmh) : null);
+    drive.ctx?.banner?.(z ? zoneBanner({ ...z, speed: speedFor(z) }, z.endM - m, kmh) : null);
   },
   stop() {
     drawDriveZones(drive.ctx?.map, []);
