@@ -96,15 +96,21 @@ const minLabel = (m) => (m <= 0 ? 'maintenant' : m < 60 ? `${m} min` : `${Math.f
 
 // Lance fn dès que le style de la carte est prêt. map.once('load') ne suffit pas : l'évènement a souvent
 // déjà eu lieu alors que isStyleLoaded() est encore faux (tuiles en cours de chargement).
+// On peut ajouter sources et couches dès que le style (JSON) est chargé, sans attendre les tuiles :
+// isStyleLoaded() reste faux tant que des tuiles chargent, ce qui arrive sans fin sur réseau lent ou
+// quand la position GPS bouge la carte — le trajet ne s'affichait alors jamais.
+const styleReady = (map) => { try { return !!(map.style?._loaded || map.isStyleLoaded()); } catch { return false; } };
 export function whenStyleReady(map, fn) {
-  if (map.isStyleLoaded()) { fn(); return; }
+  if (styleReady(map)) { fn(); return; }
   const go = () => {
-    if (!map.isStyleLoaded()) return;
+    if (!styleReady(map)) return;
     map.off('styledata', go);
+    map.off('load', go);
     map.off('idle', go);
     fn();
   };
   map.on('styledata', go);
+  map.on('load', go);
   map.on('idle', go);
 }
 
@@ -485,8 +491,17 @@ class Guidance {
       if (!live || this.stopped) return;
       const now = new Date();
       const shift = (new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() - this.day.getTime()) / 60000;
-      const hit = live
-        .filter((x) => x.routeId === leg.route.id && x.sched != null && Math.abs(x.sched + shift - sched) <= 1)
+      const cands = live.filter((x) => x.routeId === leg.route.id && x.sched != null && Math.abs(x.sched + shift - sched) <= 1);
+      // Ligne en patte d'oie ou arrêt regroupé (les deux sens) : plusieurs véhicules de la même ligne peuvent
+      // passer à la même minute. On garde ceux qui vont bien vers l'arrêt de descente (ou en viennent).
+      const other = new Set(this.graph.stops[atEnd ? leg.from : leg.to].stop.stop_ids || [this.graph.stops[atEnd ? leg.from : leg.to].stop.id]);
+      const fits = (x) => {
+        const u = x.trip?.updates?.find((v) => other.has(v.stopId));
+        if (!u || u.seq == null || x.seq == null) return null; // flux partiel : on ne peut pas trancher
+        return atEnd ? u.seq < x.seq : u.seq > x.seq;
+      };
+      const sure = cands.filter((x) => fits(x) === true);
+      const hit = (sure.length ? sure : cands.filter((x) => fits(x) !== false))
         .sort((a, b) => Math.abs(a.sched + shift - sched) - Math.abs(b.sched + shift - sched))[0];
       if (!hit) return;
       const d = Math.round((hit.rel - hit.sched) * 2) / 2;

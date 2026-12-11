@@ -4,7 +4,7 @@
 //  "patterns":[{"route":"A","headsign":"…","stops":[index dans stops.json…],
 //               "offsets":[[0,2,3,…]], "trips":[[minute de départ, index service, index offsets]…], "shape":idx?}]}
 // Sans ce fichier (données anciennes), on reconstitue un ordre approximatif des arrêts.
-import { loadTimetable, loadShapes } from './data.js';
+import { loadTimetable, loadShapes, isFakeStop } from './data.js';
 import { distance } from './networks.js';
 
 const pad = (n) => String(n).padStart(2, '0');
@@ -22,11 +22,36 @@ export async function lineData(net, routeId) {
         if (!byHs.has(key)) byHs.set(key, []);
         byHs.get(key).push(p);
       }
-      const directions = [...byHs.entries()].map(([headsign, patterns]) => {
+      // Ligne en patte d'oie : une même destination (A → Porte de Plouzané) peut partir de branches
+      // différentes (Porte de Gouesnou ou Porte de Guipavas). Chaque branche devient sa propre direction ;
+      // les services partiels (sous-partie d'un parcours) restent avec le parcours complet.
+      // (comparaison sans les points fictifs : un départ du dépôt passe par un aiguillage que les autres n'ont pas)
+      const real = (seq) => seq.filter((i) => !isFakeStop(net.stops[i]));
+      const contains = (bigSeq, smallSeq) => {
+        const big = real(bigSeq);
+        const small = real(smallSeq);
+        if (!small.length) return true;
+        const i = big.indexOf(small[0]);
+        return i >= 0 && small.every((x, k) => big[i + k] === x);
+      };
+      const groups = [];
+      for (const [headsign, list] of byHs) {
+        list.sort((a, b) => b.stops.length - a.stops.length || b.trips.length - a.trips.length);
+        const clusters = [];
+        for (const p of list) {
+          const c = clusters.find((x) => contains(x[0].stops, p.stops));
+          if (c) c.push(p); else clusters.push([p]);
+        }
+        const branchName = (c) => net.stops[c[0].stops[0]]?.name || '';
+        const named = clusters.length > 1 && new Set(clusters.map(branchName)).size === clusters.length;
+        for (const c of clusters) groups.push([headsign, c, named ? `${headsign} (depuis ${branchName(c)})` : headsign]);
+      }
+      const directions = groups.map(([headsign, patterns, label]) => {
         patterns.sort((a, b) => b.trips.length - a.trips.length);
-        const main = patterns[0];
+        const main = patterns.reduce((a, b) => (b.stops.length > a.stops.length ? b : a));
         return {
           headsign,
+          label,
           patterns,
           // quai réel (tram séparé des bus du même nom) quand le pattern le donne
           stops: main.stops.map((i, k) => {

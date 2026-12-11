@@ -1,6 +1,6 @@
 // Tous les réseaux fusionnés : plus de sélecteur, on charge les réseaux utiles autour de
 // l'utilisateur (ou de la carte) et on cherche dans tous à la fois.
-import { loadNetworks, loadNetwork, normalize } from './data.js';
+import { loadNetworks, loadNetwork, normalize, isFakeStop } from './data.js';
 
 const MERGE_RADIUS_M = 300; // arrêts de même nom à moins de 300 m (réseaux différents) = un seul lieu
 const CONCURRENCY = 6;
@@ -135,6 +135,7 @@ export function nearbyPlaces(lat, lon, { limit = 30, maxDist = 2000 } = {}) {
   const found = [];
   for (const net of nets.loaded.values()) {
     for (const s of net.stops) {
+      if (isFakeStop(s)) continue;
       if (Math.abs(s.lat - lat) > dLat || Math.abs(s.lon - lon) > dLon) continue;
       const d = distance(lat, lon, s.lat, s.lon);
       if (d <= maxDist) found.push({ net, stop: s, dist: d });
@@ -151,6 +152,7 @@ export function searchPlaces(query, { limit = 30, near = null } = {}) {
   const found = [];
   for (const net of nets.loaded.values()) {
     for (const s of net.stops) {
+      if (isFakeStop(s)) continue;
       if (!words.every((w) => s.n.includes(w))) continue;
       const rank = s.n === q ? 0 : s.n.startsWith(q) ? 1 : s.n.split(/[\s'-]/).some((w) => w.startsWith(words[0])) ? 2 : 3;
       const dist = near ? distance(near.lat, near.lon, s.lat, s.lon) : null;

@@ -64,6 +64,16 @@ class Grid {
   }
 }
 
+// Points fictifs des GTFS (aiguillages, points de régulation : « Aiguillage Ligne B vers A », id FIC_…) :
+// le véhicule y passe sans prendre de voyageurs. Ils restent dans stops.json (les horaires y font référence
+// par position) mais ne sont ni proposés, ni utilisés pour monter, descendre ou changer.
+const FAKE_NAME = /^\s*(aiguillage|point fictif|arr[êe]t fictif|fictif|haut[- ]le[- ]pied|r[ée]gulation)\b/i;
+export function isFakeStop(s) {
+  if (!s) return false;
+  if (s.fake === undefined) s.fake = FAKE_NAME.test(s.name || '') || /^FIC_/i.test(String(s.id || ''));
+  return s.fake;
+}
+
 /**
  * Construit le graphe à partir des réseaux chargés.
  * networks : [{ id, name, stops (stops.json), routes (routes.json), timetable, shapes? }]
@@ -77,13 +87,15 @@ export function buildGraph(networks) {
     const base = stops.length;
     const routesById = net.routesById || new Map((net.routes || []).map((r) => [r.id, r]));
     net.stops.forEach((s, i) => {
-      stops.push({ i: base + i, net, stop: s, lat: s.lat, lon: s.lon, name: s.name, patterns: [] });
-      grid.add(base + i, s.lat, s.lon);
+      const fake = isFakeStop(s);
+      stops.push({ i: base + i, net, stop: s, lat: s.lat, lon: s.lon, name: s.name, patterns: [], fake });
+      if (!fake) grid.add(base + i, s.lat, s.lon); // ni départ, ni arrivée, ni correspondance à pied
     });
     const tt = net.timetable;
     for (const p of tt.patterns) {
       const noBoard = new Set(p.no_board || []);
       noBoard.add(p.stops.length - 1);
+      p.stops.forEach((s, pos) => { if (stops[base + s]?.fake) noBoard.add(pos); });
       patterns.push({
         net,
         tt,
@@ -104,6 +116,7 @@ export function buildGraph(networks) {
   // Correspondances à pied entre arrêts proches (tous réseaux confondus).
   const footpaths = stops.map(() => []);
   for (const a of stops) {
+    if (a.fake) continue;
     for (const j of grid.around(a.lat, a.lon, TRANSFER_RADIUS_M)) {
       if (j === a.i) continue;
       const b = stops[j];
@@ -337,7 +350,7 @@ function reconstruct(graph, inst, labels, arr, k, target, q) {
       const offs = p.offsets[x.prof[lab.trip]];
       const stops = [];
       const shut = q.blocked?.stops?.get(x.pi);
-      for (let pos = lab.boardPos; pos <= lab.alightPos; pos++) stops.push({ stop: p.stops[pos], time: t0 + offs[pos], pos, closed: !!shut?.has(pos), plat: p.platforms?.get(pos) || null });
+      for (let pos = lab.boardPos; pos <= lab.alightPos; pos++) if (pos === lab.boardPos || pos === lab.alightPos || !graph.stops[p.stops[pos]].fake) stops.push({ stop: p.stops[pos], time: t0 + offs[pos], pos, closed: !!shut?.has(pos), plat: p.platforms?.get(pos) || null });
       legs.push({
         mode: 'transit', pattern: p, route: p.route, net: p.net, headsign: p.headsign,
         from: p.stops[lab.boardPos], to: p.stops[lab.alightPos],
@@ -438,7 +451,7 @@ export function plan(graph, q, count = 5) {
 // ---------------------------------------------------------------- correspondances intelligentes
 
 /**
- * Prochain départ de la même ligne au même arrêt après `leg` (même jour de service), en minutes,
+ * Prochain départ de la même ligne au même arrêt, vers le même arrêt de descente, après `leg` (même jour de service), en minutes,
  * ou null s'il n'y en a plus : la course de `leg` est alors le dernier départ.
  */
 export function nextDepartureAfter(graph, leg, day) {
@@ -447,6 +460,9 @@ export function nextDepartureAfter(graph, leg, day) {
   for (const [pi, pos] of graph.stops[leg.from].patterns) {
     const p = graph.patterns[pi];
     if (p.route.id !== leg.route.id || p.noBoard.has(pos)) continue;
+    // même sens et même branche : la course doit desservir ensuite l'arrêt de descente
+    // (ligne en patte d'oie : une A vers Porte de Guipavas n'amène pas à Porte de Gouesnou)
+    if (p.stops.indexOf(leg.to, pos + 1) < 0) continue;
     const active = new Set(p.tt.dates?.[iso] || []);
     for (const [t0, s, pr] of p.trips) {
       if (!active.has(s)) continue;
