@@ -22,7 +22,7 @@ import {
 } from './vigilance.js';
 import { h, icon, badge, badges, waitLabel, isMajorType, isTramType, setDisruptedRoutes } from './ui.js';
 
-const VERSION = '0.2.24';
+const VERSION = '0.2.26';
 
 // replaceChildren/append affichent « null » pour un enfant absent : on ignore null, undefined et false.
 for (const proto of [Element.prototype, DocumentFragment.prototype]) {
