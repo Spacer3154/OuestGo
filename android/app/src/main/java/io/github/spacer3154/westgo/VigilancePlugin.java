@@ -31,7 +31,7 @@ public class VigilancePlugin extends Plugin {
         SharedPreferences.Editor e = VigilanceChecker.prefs(getContext()).edit().putBoolean("enabled", enabled);
         String url = call.getString("url");
         if (url != null && !url.isEmpty()) e.putString("url", url);
-        if (call.hasOption("dept")) {
+        if (call.getData().has("dept")) {
             // département vu par l'app (vide hors de France) : prioritaire sur la dernière position connue du téléphone
             String dept = call.getString("dept");
             e.putString("dept", dept == null ? "" : dept).putLong("locAt", System.currentTimeMillis());
