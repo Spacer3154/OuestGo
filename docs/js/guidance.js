@@ -96,15 +96,21 @@ const minLabel = (m) => (m <= 0 ? 'maintenant' : m < 60 ? `${m} min` : `${Math.f
 
 // Lance fn dès que le style de la carte est prêt. map.once('load') ne suffit pas : l'évènement a souvent
 // déjà eu lieu alors que isStyleLoaded() est encore faux (tuiles en cours de chargement).
+// On peut ajouter sources et couches dès que le style (JSON) est chargé, sans attendre les tuiles :
+// isStyleLoaded() reste faux tant que des tuiles chargent, ce qui arrive sans fin sur réseau lent ou
+// quand la position GPS bouge la carte — le trajet ne s'affichait alors jamais.
+const styleReady = (map) => { try { return !!(map.style?._loaded || map.isStyleLoaded()); } catch { return false; } };
 export function whenStyleReady(map, fn) {
-  if (map.isStyleLoaded()) { fn(); return; }
+  if (styleReady(map)) { fn(); return; }
   const go = () => {
-    if (!map.isStyleLoaded()) return;
+    if (!styleReady(map)) return;
     map.off('styledata', go);
+    map.off('load', go);
     map.off('idle', go);
     fn();
   };
   map.on('styledata', go);
+  map.on('load', go);
   map.on('idle', go);
 }
 

@@ -210,10 +210,9 @@
 .itin-rs-inner ol li { display: flex; gap: 10px; }
 .itin-rs-inner ol span { font-variant-numeric: tabular-nums; min-width: 40px; }
 
-/* Bouton de guidage collé en bas */
-.itin-start-wrap { position: sticky; bottom: 0; z-index: 2; padding: 12px 12px calc(12px + env(safe-area-inset-bottom));
-  background: linear-gradient(transparent, var(--itin-bg) 35%); }
-.itin-start-wrap .itin-start { margin: 0; box-shadow: 0 4px 14px rgba(5,21,47,.25); }
+/* Bouton de guidage sous le résumé (plus « collé » en bas : il masquait les étapes sur certains téléphones) */
+.itin-start-wrap { padding: 4px 0 2px; }
+.itin-start-wrap .itin-start { margin: 0; width: 100%; box-shadow: 0 4px 14px rgba(5,21,47,.18); }
 
 /* Défilement des arrêts pendant le guidage (écran d'information voyageur) */
 .guide-siv { position: relative; height: 196px; overflow: hidden; border-radius: 16px; background: #0b1526; color: #fff;
@@ -360,3 +359,19 @@ html.pip .guide-mapbtns { display: none; }
   .itin-co2 { color: #86efac; }
   .itin-co2-box { background: #052e16; color: #bbf7d0; }
 }
+
+/* 0.2.32 : détail du trajet plus lisible */
+.itin-detail .itin-summary { margin: 12px 12px 4px; padding: 14px; border-radius: 16px; background: var(--bg-2, #f2f5f9); gap: 10px; }
+.itin-detail .itin-summary .itin-legs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.itin-detail .itin-summary .itin-badge { height: 24px; min-width: 28px; }
+.itin-trip-title { margin: 14px 16px 0; font-size: .8rem; font-weight: 700; text-transform: uppercase; letter-spacing: .5px; color: var(--itin-muted); }
+.itin-trip { padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
+.itin-detail .itin-co2-box { background: rgba(34,197,94,.12); }
+@media (prefers-color-scheme: dark) {
+  .itin-detail .itin-summary { background: rgba(255,255,255,.06); }
+}
+/* L'écran Itinéraire défile dans .itin-body : la marge basse de .view (prévue pour le bouton Carte)
+   y laissait une bande vide de 80 px où le trajet était coupé. */
+.view.itin { padding-bottom: 0; }
+.itin-summary .itin-start { display: flex; flex-direction: column; align-items: center; gap: 1px; padding-top: 10px; padding-bottom: 10px; }
+.itin-summary .itin-start small { color: inherit; font-size: .8rem; font-weight: 600; opacity: .85; }

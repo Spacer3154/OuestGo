@@ -17,6 +17,14 @@ async function getJson(url, signal) {
   return res.json();
 }
 
+// Position autour de laquelle classer les résultats. « Ma position » pas encore résolue n'a pas de
+// coordonnées : on l'ignore plutôt que de faire échouer toute la recherche.
+function setNear(p, near) {
+  if (!near || !Number.isFinite(near.lat) || !Number.isFinite(near.lon)) return;
+  p.set('lat', near.lat.toFixed(4));
+  p.set('lon', near.lon.toFixed(4));
+}
+
 const first = (v) => (Array.isArray(v) ? v[0] : v);
 const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 
@@ -136,7 +144,7 @@ function ignCategory(cats) {
 
 async function ignAddress(q, near, signal) {
   const p = new URLSearchParams({ q, limit: '6', autocomplete: '1', index: 'address' });
-  if (near) { p.set('lat', near.lat.toFixed(4)); p.set('lon', near.lon.toFixed(4)); }
+  setNear(p, near);
   const data = await getJson(`${IGN}?${p}`, signal);
   return (data.features || []).map((f) => {
     const pr = f.properties || {};
@@ -158,7 +166,7 @@ async function ignAddress(q, near, signal) {
 // Lieux nommés de la BD TOPO (institutions, monuments, gares…) : utile quand OpenStreetMap est incomplet.
 async function ignPoi(q, near, signal) {
   const p = new URLSearchParams({ q, limit: '5', index: 'poi' });
-  if (near) { p.set('lat', near.lat.toFixed(4)); p.set('lon', near.lon.toFixed(4)); }
+  setNear(p, near);
   const data = await getJson(`${IGN}?${p}`, signal);
   return (data.features || []).filter((f) => (f.properties?.score || 0) >= 0.5).map((f) => {
     const pr = f.properties || {};
@@ -180,7 +188,7 @@ async function ignPoi(q, near, signal) {
 
 async function photon(q, near, signal) {
   const p = new URLSearchParams({ q, limit: '10', lang: 'fr', bbox: BBOX.join(',') });
-  if (near) { p.set('lat', near.lat.toFixed(4)); p.set('lon', near.lon.toFixed(4)); }
+  setNear(p, near);
   const data = await getJson(`${PHOTON}?${p}`, signal);
   return (data.features || []).map((f) => {
     const pr = f.properties || {};
@@ -220,6 +228,12 @@ export async function geocode(q, near = null, signal = undefined) {
     addressy ? Promise.resolve([]) : ignPoi(q, near, signal),
     photon(q, near, signal),
   ]);
+  if (a.status === 'rejected' && b.status !== 'fulfilled' && c.status === 'rejected') {
+    if (signal?.aborted) return [];
+    const err = new Error('geocode-unavailable');
+    err.causes = [a.reason, b.reason, c.reason];
+    throw err;
+  }
   const addrs = a.value || [];
   const ignPlaces = b.value || [];
   const photonAll = c.value || [];

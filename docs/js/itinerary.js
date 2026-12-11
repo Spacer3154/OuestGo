@@ -276,12 +276,21 @@ class ItineraryView {
       this.searchAbort?.abort();
       this.searchAbort = new AbortController();
       let addrs = [];
+      let failed = false;
+      // classe les résultats près de l'autre extrémité si elle est connue, sinon près de la position GPS
+      const other = which === 'from' ? this.to : this.from;
+      const near = [other, this.ctx.position].find((p) => p && Number.isFinite(p.lat) && Number.isFinite(p.lon)) || null;
       try {
-        addrs = await geocode(q, this.from || this.ctx.position || null, this.searchAbort.signal);
-      } catch { /* hors-ligne ou service indisponible */ }
+        addrs = await geocode(q, near, this.searchAbort.signal);
+      } catch (e) {
+        if (e?.name !== 'AbortError') { failed = true; console.warn('[WestGo] recherche d\'adresses', e, e?.causes); }
+      }
       if (input.value.trim() !== q) return;
       for (const a of addrs) items.push(row(a.icon || '📍', a.label, a.detail, () => ({ ...a })));
-      this.renderSuggest(items, addrs.length || stops.length ? null : (navigator.onLine ? 'Aucun résultat' : 'Hors-ligne : seuls les arrêts sont proposés'));
+      this.renderSuggest(items, addrs.length ? null
+        : !navigator.onLine ? 'Hors-ligne : seuls les arrêts sont proposés'
+          : failed ? 'Recherche d\'adresses indisponible pour le moment. Réessayez dans un instant.'
+            : stops.length ? null : 'Aucun résultat');
     }, 300);
   }
 
@@ -505,6 +514,17 @@ class ItineraryView {
     })));
   }
 
+  // Pastilles du trajet : 🚶 › 🚊 A › 🚌 5
+  legChips(j) {
+    const parts = [];
+    j.legs.forEach((l, k) => {
+      if (k) parts.push(h('span', { class: 'itin-chev' }, '›'));
+      if (l.mode === 'walk') parts.push(h('span', { class: 'itin-walk' }, walkIcon(), l.minutes >= 3 ? h('small', {}, l.minutes) : null));
+      else parts.push(h('span', { class: 'itin-mode' }, h('span', { class: 'itin-micon', 'aria-label': MODE[l.route.type] || 'Bus' }, ICON[l.route.type] || '🚌'), badge(l.route)));
+    });
+    return parts;
+  }
+
   sorted(journeys) {
     const by = {
       dep: (a, b) => a.depMin - b.depMin || a.arrMin - b.arrMin,
@@ -521,12 +541,7 @@ class ItineraryView {
     this.lastRender = [journeys, walkOnly, { origins, targets }];
     const fastest = Math.min(...journeys.map((j) => j.arrMin - j.depMin));
     const cards = this.sorted(journeys).map((j, i) => {
-      const parts = [];
-      j.legs.forEach((l, k) => {
-        if (k) parts.push(h('span', { class: 'itin-chev' }, '›'));
-        if (l.mode === 'walk') parts.push(h('span', { class: 'itin-walk' }, walkIcon(), l.minutes >= 3 ? h('small', {}, l.minutes) : null));
-        else parts.push(h('span', { class: 'itin-mode' }, h('span', { class: 'itin-micon', 'aria-label': MODE[l.route.type] || 'Bus' }, ICON[l.route.type] || '🚌'), badge(l.route)));
-      });
+      const parts = this.legChips(j);
       const firstRide = j.legs.find((l) => l.mode === 'transit');
       const soon = this.startsIn(j);
       const walked = walkDist(j);
@@ -680,7 +695,7 @@ class ItineraryView {
 
     const soon = this.startsIn(j);
     const start = h('button', { class: 'itin-go itin-start', type: 'button', onclick: () => this.startGuide(j) },
-      '➤ Démarrer le guidage', soon != null ? h('small', {}, soon === 0 ? ' · départ maintenant' : ` · départ dans ${soon} min`) : null);
+      '➤ Démarrer le guidage', soon != null ? h('small', {}, soon === 0 ? 'Départ maintenant' : `Départ dans ${soon} min`) : null);
     this.mapSlot = (this.ctx.map || this.ctx.showMap) ? h('div', { class: 'itin-map-slot' }) : null;
     this.status.textContent = '';
     this.list.replaceChildren(
@@ -694,12 +709,14 @@ class ItineraryView {
         h('div', { class: 'itin-summary-top' },
           h('span', { class: 'itin-times' }, `${timeLabel(j.depMin)} → ${timeLabel(j.arrMin)}`),
           h('span', { class: 'itin-dur' }, duration(j.arrMin - j.depMin))),
+        h('div', { class: 'itin-legs' }, this.legChips(j)),
         this.timeline(j),
         h('small', {}, j.transfers === 0 ? 'Direct' : `${j.transfers} correspondance${j.transfers > 1 ? 's' : ''}`,
           walkDist(j) >= 50 ? ` · ${distLabel(walkDist(j))} à pied` : '', ' · horaires théoriques'),
-        this.co2Detail(j)),
+        this.co2Detail(j),
+        h('div', { class: 'itin-start-wrap' }, start)),
+      h('h2', { class: 'itin-trip-title' }, 'Étapes du trajet'),
       h('ol', { class: 'itin-trip' }, steps),
-      h('div', { class: 'itin-start-wrap' }, start),
     );
     this.body.scrollTop = 0;
     if (this.mapSlot) this.showMap(j, { fit: true, into: this.mapSlot }).catch(() => {});
