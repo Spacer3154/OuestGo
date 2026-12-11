@@ -26,7 +26,8 @@ Le Service Worker fonctionne sur `localhost`. Pour voir une modification de la c
 | `docs/js/background.js` | APK Android : pont vers le service de guidage en arrière-plan (GPS écran éteint, notification « Guidage », alertes vibration/bip/voix natives) |
 | `docs/js/raptor.js` | Calcul d'itinéraire (algorithme RAPTOR) sur les `timetable.json`, multi-réseaux, correspondances à pied |
 | `docs/js/disruptions.js` | Info trafic dans le calcul d'itinéraire : arrêts non desservis (le véhicule passe sans s'arrêter), courses supprimées, fins de service anticipées, alertes affichées par tronçon |
-| `docs/js/geocode.js` | Recherche d'adresses gratuite sans clé (Géoplateforme IGN, puis Photon / OpenStreetMap) |
+| `docs/js/geocode.js` | Recherche d'adresses postales et de lieux (entreprises, supermarchés, institutions, monuments), gratuite et sans clé : Géoplateforme IGN (adresses + index `poi`) et Photon / OpenStreetMap |
+| `docs/js/co2.js` | Empreinte carbone des trajets avec les facteurs d'émission de l'ADEME (Impact CO2, périmètre complet), comparée à la voiture thermique ; valeurs embarquées (hors-ligne) |
 | `docs/js/vigilance.js` | Vigilance Météo-France sur l'accueil (département de la position GPS), notifications à chaque hausse |
 | `docs/css/itinerary.css` | Styles de l'écran Itinéraire (chargés par `itinerary.js`) |
 | `docs/js/db.js` | IndexedDB : favoris, réglages, export/import JSON |

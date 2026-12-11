@@ -28,6 +28,7 @@ const SHELL = [
   'js/raptor.js',
   'js/disruptions.js',
   'js/geocode.js',
+  'js/co2.js',
   'js/logos.js',
   'js/vigilance.js',
   'css/itinerary.css',

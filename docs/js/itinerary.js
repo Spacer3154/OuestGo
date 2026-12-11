@@ -14,6 +14,7 @@
 import { loadNetworks, loadFile, normalize } from './data.js';
 import { buildGraph, plan, nearbyStops, distanceM, walkMinutes, fmtTime, TRANSFER_RADIUS_M, transferChecks } from './raptor.js';
 import { geocode } from './geocode.js';
+import { journeyCo2, co2Label, carComparison, SOURCE_URL as CO2_SOURCE } from './co2.js';
 import { getSetting, setSetting } from './db.js';
 import { startGuidance, whenStyleReady } from './guidance.js';
 import { loadAlerts, hasAlertsSource } from './alerts.js';
@@ -252,7 +253,7 @@ class ItineraryView {
         items.push(row('◎', 'Ma position', 'Position GPS actuelle', () => ({ kind: 'position', label: 'Ma position', pending: true })));
       }
       const recent = (await getSetting(RECENT_KEY).catch(() => null)) || [];
-      for (const r of recent.slice(0, 6)) items.push(row(r.kind === 'stop' ? '🚏' : '🕘', r.label, r.detail, () => r));
+      for (const r of recent.slice(0, 6)) items.push(row(r.kind === 'stop' ? '🚏' : r.icon || '🕘', r.label, r.detail, () => r));
       this.renderSuggest(items);
       return;
     }
@@ -266,7 +267,7 @@ class ItineraryView {
         () => ({ kind: 'stop', label: stop.name, detail: `Arrêt · ${net.name}`, lat: stop.lat, lon: stop.lon, netId: net.id, stopId: stop.id }),
         h('span', { class: 'itin-sbadges' }, routes)));
     }
-    this.renderSuggest(items, q.length >= 3 ? 'Recherche des adresses…' : null);
+    this.renderSuggest(items, q.length >= 3 ? 'Recherche des adresses et des lieux…' : null);
 
     // adresses (après une courte pause de frappe)
     clearTimeout(this.geoTimer);
@@ -279,7 +280,7 @@ class ItineraryView {
         addrs = await geocode(q, this.from || this.ctx.position || null, this.searchAbort.signal);
       } catch { /* hors-ligne ou service indisponible */ }
       if (input.value.trim() !== q) return;
-      for (const a of addrs) items.push(row('📍', a.label, a.detail, () => ({ ...a })));
+      for (const a of addrs) items.push(row(a.icon || '📍', a.label, a.detail, () => ({ ...a })));
       this.renderSuggest(items, addrs.length || stops.length ? null : (navigator.onLine ? 'Aucun résultat' : 'Hors-ligne : seuls les arrêts sont proposés'));
     }, 300);
   }
@@ -319,7 +320,7 @@ class ItineraryView {
   async remember(place) {
     if (place.kind === 'position') return;
     const recent = ((await getSetting(RECENT_KEY).catch(() => null)) || []).filter((r) => r.label !== place.label);
-    recent.unshift({ kind: place.kind, label: place.label, detail: place.detail, lat: place.lat, lon: place.lon, netId: place.netId, stopId: place.stopId });
+    recent.unshift({ kind: place.kind, icon: place.icon, label: place.label, detail: place.detail, lat: place.lat, lon: place.lon, netId: place.netId, stopId: place.stopId });
     await setSetting(RECENT_KEY, recent.slice(0, 10)).catch(() => {});
   }
 
@@ -554,6 +555,7 @@ class ItineraryView {
           firstRide ? `Départ ${fmtTime(firstRide.dep)} de ${this.graph.stops[firstRide.from].name}` : '',
           ' · ', j.transfers === 0 ? 'Direct' : `${j.transfers} correspondance${j.transfers > 1 ? 's' : ''}`,
           walked >= 50 ? ` · ${distLabel(walked)} à pied` : ''),
+        this.co2Line(j),
       );
       if (i === 0) card.classList.add('itin-first');
       return card;
@@ -564,7 +566,8 @@ class ItineraryView {
     if (walkWins) {
       cards.unshift(h('div', { class: 'itin-card itin-card-walk' },
         h('div', { class: 'itin-card-top' }, h('span', { class: 'itin-times' }, '🚶 À pied'), h('span', { class: 'itin-dur' }, duration(walkOnly.walk))),
-        h('div', { class: 'itin-card-bottom' }, `${distLabel(walkOnly.dist * 1.25)} environ`)));
+        h('div', { class: 'itin-card-bottom' }, `${distLabel(walkOnly.dist * 1.25)} environ`),
+        h('div', { class: 'itin-co2' }, h('span', { 'aria-hidden': 'true' }, '🌱'), ' 0 g CO₂e · aucune émission')));
     }
     if (journeys.length > 1) {
       cards.unshift(h('div', { class: 'itin-sorts', role: 'radiogroup', 'aria-label': 'Trier les trajets' }, SORTS.map(([key, label]) => h('button', {
@@ -693,13 +696,50 @@ class ItineraryView {
           h('span', { class: 'itin-dur' }, duration(j.arrMin - j.depMin))),
         this.timeline(j),
         h('small', {}, j.transfers === 0 ? 'Direct' : `${j.transfers} correspondance${j.transfers > 1 ? 's' : ''}`,
-          walkDist(j) >= 50 ? ` · ${distLabel(walkDist(j))} à pied` : '', ' · horaires théoriques')),
+          walkDist(j) >= 50 ? ` · ${distLabel(walkDist(j))} à pied` : '', ' · horaires théoriques'),
+        this.co2Detail(j)),
       h('ol', { class: 'itin-trip' }, steps),
       h('div', { class: 'itin-start-wrap' }, start),
     );
     this.body.scrollTop = 0;
     if (this.mapSlot) this.showMap(j, { fit: true, into: this.mapSlot }).catch(() => {});
     else this.drawOnMap(j, { fit: true });
+  }
+
+  // ---------- empreinte carbone (facteurs ADEME, voir co2.js)
+  co2(j) {
+    if (!this.co2Cache) this.co2Cache = new WeakMap();
+    let c = this.co2Cache.get(j);
+    if (!c) {
+      try { c = journeyCo2(this.graph, j, this.from, this.to); } catch { c = null; }
+      this.co2Cache.set(j, c);
+    }
+    return c;
+  }
+
+  co2Line(j) {
+    const c = this.co2(j);
+    if (!c) return null;
+    const cmp = carComparison(c);
+    return h('div', { class: 'itin-co2', title: 'Émissions par personne, d\'après l\'ADEME (Impact CO2)' },
+      h('span', { 'aria-hidden': 'true' }, '🌱'), ` ${co2Label(c.kg)} CO₂e`, cmp ? h('span', { class: 'itin-muted' }, ` · ${cmp}`) : null);
+  }
+
+  co2Detail(j) {
+    const c = this.co2(j);
+    if (!c) return null;
+    const cmp = carComparison(c);
+    return h('details', { class: 'itin-co2-box' },
+      h('summary', {}, h('span', { 'aria-hidden': 'true' }, '🌱'),
+        h('span', {}, h('strong', {}, `${co2Label(c.kg)} CO₂e`), cmp ? ` · ${cmp}` : ''),
+        h('span', { class: 'itin-rs-chev', 'aria-hidden': 'true' })),
+      h('p', {}, `En voiture thermique seul : ${co2Label(c.carKg)} CO₂e`,
+        c.saved >= 0.01 ? `, soit ${co2Label(c.saved)} évités en prenant les transports.` : '.'),
+      h('p', { class: 'itin-muted' },
+        `Estimation par personne pour environ ${Math.max(1, Math.round(c.km + c.unknownKm))} km en transport,`,
+        ' fabrication des véhicules et infrastructures comprises',
+        c.unknownKm >= 0.5 ? ' (traversée en bateau non comptée)' : '',
+        '. Facteurs d\'émission : ', h('a', { href: CO2_SOURCE, target: '_blank', rel: 'noopener' }, 'ADEME, Impact CO2'), '.'));
   }
 
   // Alertes d'info trafic qui concernent ce tronçon (mémorisées par tronçon).
