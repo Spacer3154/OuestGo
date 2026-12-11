@@ -74,6 +74,7 @@ class CarGuidance {
     return {
       route: { coords: this.route.coords, distM: this.total, durS: this.route.trafficDurS },
       map: this.map,
+      young: !!this.options?.young, // vitesses jeune permis
       speak: (text, key) => this.say(text, { key }),
       banner: (el) => { this.hookBanner.replaceChildren(...(el ? [el] : [])); this.hookBanner.hidden = !el; },
     };
