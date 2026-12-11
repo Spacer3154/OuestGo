@@ -46,6 +46,53 @@
   </nav>
 
   <script src="vendor/maplibre-gl/maplibre-gl.js"></script>
-  <script type="module" src="js/app.js"></script>
+  <script>
+    // Garde-fou du démarrage : si l'app n'a rien affiché au bout de 15 s (ou si un script plante avant),
+    // on montre l'erreur et de quoi repartir, au lieu d'un écran vide.
+    (function () {
+      var booted = false, shown = false, errs = [];
+      window.__westgoBooted = function () { booted = true; var b = document.getElementById('boot-guard'); if (b) b.remove(); };
+      function show() {
+        if (booted || shown) return;
+        shown = true;
+        var v = document.getElementById('view');
+        if (!v) return;
+        var box = document.createElement('div');
+        box.id = 'boot-guard';
+        box.className = 'empty';
+        box.style.padding = '24px 16px';
+        var p = document.createElement('p');
+        p.textContent = 'WestGo n\u2019arrive pas \u00e0 d\u00e9marrer. V\u00e9rifiez la connexion puis r\u00e9essayez.';
+        var retry = document.createElement('button');
+        retry.type = 'button'; retry.className = 'btn'; retry.textContent = 'R\u00e9essayer';
+        retry.onclick = function () { location.reload(); };
+        var reset = document.createElement('button');
+        reset.type = 'button'; reset.className = 'btn'; reset.style.marginLeft = '8px'; reset.textContent = 'Vider le cache et r\u00e9essayer';
+        reset.onclick = function () {
+          var jobs = [];
+          if (navigator.serviceWorker) jobs.push(navigator.serviceWorker.getRegistrations().then(function (rs) { return Promise.all(rs.map(function (r) { return r.unregister(); })); }));
+          if (window.caches) jobs.push(caches.keys().then(function (ks) { return Promise.all(ks.filter(function (k) { return k.indexOf('westgo-shell-') === 0; }).map(function (k) { return caches.delete(k); })); }));
+          Promise.all(jobs).catch(function () {}).then(function () { location.reload(); });
+        };
+        box.appendChild(p); box.appendChild(retry); box.appendChild(reset);
+        if (errs.length) {
+          var pre = document.createElement('pre');
+          pre.className = 'small muted';
+          pre.style.whiteSpace = 'pre-wrap'; pre.style.marginTop = '16px';
+          pre.textContent = errs.join('\n');
+          box.appendChild(pre);
+        }
+        v.replaceChildren ? v.replaceChildren(box) : (v.innerHTML = '', v.appendChild(box));
+      }
+      window.addEventListener('error', function (e) {
+        if (booted) return;
+        errs.push(String((e.error && (e.error.stack || e.error.message)) || e.message || 'Erreur de chargement') + (e.filename ? ' (' + e.filename + ':' + e.lineno + ')' : ''));
+        setTimeout(show, 1500);
+      });
+      window.addEventListener('unhandledrejection', function (e) { if (!booted) errs.push(String(e.reason && (e.reason.stack || e.reason))); });
+      setTimeout(show, 15000);
+    })();
+  </script>
+  <script type="module" src="js/app.js" onerror="window.dispatchEvent(new ErrorEvent('error', { message: 'js/app.js introuvable' }))"></script>
 </body>
 </html>

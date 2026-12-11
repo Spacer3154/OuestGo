@@ -15,16 +15,23 @@ const DATA_ROOTS = isNative ? [...PAGES_DATA, 'data/', 'sample-data/'] : ['data/
 let root = null;
 const cache = new Map();
 
-async function fetchJson(url) {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`${res.status} ${url}`);
-  return res.json();
+// timeoutMs : un réseau qui ne répond pas (Wi-Fi faible, portail captif) ne doit pas bloquer l'app.
+async function fetchJson(url, timeoutMs = 0) {
+  const ctl = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = ctl ? setTimeout(() => ctl.abort(), timeoutMs) : null;
+  try {
+    const res = await fetch(url, ctl ? { signal: ctl.signal } : undefined);
+    if (!res.ok) throw new Error(`${res.status} ${url}`);
+    return await res.json();
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 export async function loadNetworks() {
   for (const r of DATA_ROOTS) {
     try {
-      const index = await fetchJson(`${r}networks.json`);
+      const index = await fetchJson(`${r}networks.json`, PAGES_DATA.includes(r) ? 8000 : 0);
       root = r;
       return { ...index, sample: index.sample || r === 'sample-data/' };
     } catch {
