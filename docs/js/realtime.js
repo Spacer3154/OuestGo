@@ -153,6 +153,7 @@ export function placeLive(vehicles, directions, di) {
     let bestDir = -1;
     let bestScore = Infinity;
     let bestProj = null;
+    const scores = [];
     directions.forEach((d, k) => {
       const p = project(d.stops, v);
       if (!p) return;
@@ -160,11 +161,19 @@ export function placeLive(vehicles, directions, di) {
       if (v.bearing != null && v.bearing !== 0) score += angleDiff(v.bearing, p.heading) > 100 ? 500 : 0;
       // arrêt annoncé par le flux : s'il appartient à cette direction, bonus
       if (v.stopId && d.stops.some((s) => s.stop_ids?.includes(v.stopId))) score -= 30;
+      scores[k] = { score, p };
       if (score < bestScore) { bestScore = score; bestDir = k; bestProj = p; }
     });
-    if (bestDir !== di || !bestProj || bestProj.dist > 800) continue;
+    if (bestDir < 0 || !bestProj || bestProj.dist > 800) continue;
+    // Ligne en patte d'oie : sur le tronc commun, le véhicule colle aussi bien aux deux branches de la même
+    // destination. Il reste alors visible dans chacune, au lieu de disparaître de l'une après la jonction.
+    const mine = scores[di];
+    const shared = bestDir !== di && mine && directions[di].headsign === directions[bestDir].headsign
+      && mine.score <= bestScore + 30 && mine.p.dist <= 800;
+    if (bestDir !== di && !shared) continue;
+    const proj = bestDir === di ? bestProj : mine.p;
     const d = directions[di];
-    const { seg, frac, segLen } = bestProj;
+    const { seg, frac, segLen } = proj;
     const nearA = frac * segLen < 40;
     const nearB = (1 - frac) * segLen < 40;
     let at = seg;
