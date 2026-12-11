@@ -3,7 +3,7 @@
 import { loadNetworks, loadNetwork, normalize, isFakeStop } from './data.js';
 
 const MERGE_RADIUS_M = 300; // arrêts de même nom à moins de 300 m (réseaux différents) = un seul lieu
-const CONCURRENCY = 6;
+const CONCURRENCY = 4;
 
 export const nets = {
   index: null, // contenu de networks.json
@@ -95,6 +95,8 @@ export function loadAll(onProgress) {
         await ensure(id).catch(() => {});
         done++;
         onProgress?.(done, ids.length);
+        // laisse passer la frappe et le défilement entre deux réseaux (lecture JSON sur le fil principal)
+        await new Promise((r) => setTimeout(r, 16));
       }
     };
     allPromise = Promise.all(Array.from({ length: CONCURRENCY }, worker));
@@ -158,6 +160,12 @@ export function searchPlaces(query, { limit = 30, near = null } = {}) {
       const dist = near ? distance(near.lat, near.lon, s.lat, s.lon) : null;
       found.push({ net, stop: s, rank, dist });
     }
+  }
+  // Une recherche courte (« a », « gare ») trouve des milliers d'arrêts : on ne regroupe que les meilleurs
+  // (le regroupement par lieu compare les distances, coûteux sur tout le Grand Ouest).
+  if (found.length > limit * 8) {
+    found.sort((a, b) => a.rank - b.rank || (a.dist ?? 0) - (b.dist ?? 0) || a.stop.name.length - b.stop.name.length);
+    found.length = limit * 8;
   }
   const places = makePlaces(found);
   for (const p of places) p.rank = Math.min(...p.members.map((m) => m.rank));
