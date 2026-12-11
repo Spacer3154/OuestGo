@@ -104,6 +104,7 @@ const routes = [
   [/^carte$/, renderMap],
   [/^favoris$/, renderFavorites],
   [/^itineraire$/, renderItinerary],
+  [/^ma-voiture$/, renderMyCarPage],
   [/^reseaux$/, renderNetworks],
   [/^parametres$/, renderSettings],
   [/^a-propos$/, renderAbout],
@@ -119,6 +120,7 @@ const BROWSING = [
   [/^carte$/, 'Regarde la carte des transports'],
   [/^favoris$/, 'Consulte ses favoris'],
   [/^itineraire$/, 'Prépare un itinéraire'],
+  [/^ma-voiture$/, 'Règle sa voiture'],
   [/^reseaux$/, 'Parcourt les réseaux'],
   [/^parametres$/, 'Dans les paramètres'],
 ];
@@ -193,6 +195,7 @@ function actionBtn(name, label, onclick, { filled = false, pressed = null } = {}
 const MENU = [
   ['', 'home', 'Accueil'],
   ['itineraire', 'route', 'Itinéraire'],
+  ['ma-voiture', 'car', 'Ma voiture'],
   ['horaires/arrets', 'clock', 'Horaires'],
   ['carte', 'map', 'Carte'],
   ['favoris', 'star', 'Favoris'],
@@ -1856,6 +1859,14 @@ function renderAbout() {
       ' · ', h('a', { href: 'https://github.com/Spacer3154/WestGo', target: '_blank', rel: 'noopener' }, 'code source sur GitHub'), '.'),
     h('p.small.muted', 'Statut Discord, guidage vocal et recherches récentes : voir ', h('a', { href: '#/parametres' }, 'Paramètres'), '.'),
   ));
+}
+
+// ---------- Ma voiture ----------
+async function renderMyCarPage() {
+  header({ title: 'Ma voiture', back: true });
+  const { renderMyCar } = await import('./mycar.js');
+  const p = app.position ? { lat: app.position.lat, lon: app.position.lon } : null;
+  await renderMyCar($('view'), { h, toast, position: p });
 }
 
 // ---------- Paramètres ----------
