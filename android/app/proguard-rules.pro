@@ -28,3 +28,6 @@
 -keep class com.discord.** { *; }
 -dontwarn com.discord.**
 -keepclasseswithmembernames class io.github.spacer3154.westgo.** { native <methods>; }
+
+# Guidage en arrière-plan : service, suivi natif (GuidanceTracker) et leurs classes internes, gardés tels quels.
+-keep class io.github.spacer3154.westgo.Guidance** { *; }
