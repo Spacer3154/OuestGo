@@ -40,7 +40,7 @@ public class VigilancePlugin extends Plugin {
         try {
             if (enabled) VigilanceWorker.schedule(getContext());
             else VigilanceWorker.cancel(getContext());
-        } catch (Exception ex) {
+        } catch (Throwable ex) {
             // WorkManager indisponible : seules les vérifications app ouverte restent
         }
         call.resolve();
