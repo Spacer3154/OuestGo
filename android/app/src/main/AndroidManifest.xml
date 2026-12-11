@@ -28,6 +28,22 @@
             android:exported="false"
             android:foregroundServiceType="location" />
 
+        <!-- Android Auto : écran de navigation (carte, guidage voiture et transports, zones de contrôle) -->
+        <service
+            android:name=".CarEntryService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="androidx.car.app.CarAppService" />
+                <category android:name="androidx.car.app.category.NAVIGATION" />
+            </intent-filter>
+        </service>
+        <meta-data
+            android:name="com.google.android.gms.car.application"
+            android:resource="@xml/automotive_app_desc" />
+        <meta-data
+            android:name="androidx.car.app.minCarApiLevel"
+            android:value="1" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
@@ -53,6 +69,9 @@
     <!-- Mise à jour intégrée : ouvrir l'installeur Android sur l'APK téléchargée (avec accord de l'utilisateur) -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
+    <!-- Android Auto : gabarits de navigation et carte dessinée par l'app sur l'écran de la voiture -->
+    <uses-permission android:name="androidx.car.app.NAVIGATION_TEMPLATES" />
+    <uses-permission android:name="androidx.car.app.ACCESS_SURFACE" />
 
     <!-- Statut Discord : voir si l'application Discord est installée et joindre son service de statut -->
     <queries>
