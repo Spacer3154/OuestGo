@@ -406,45 +406,74 @@ export function addRadarLayer(map, { before } = {}) {
     layout: { 'line-cap': 'round', 'line-join': 'round' },
     paint: { 'line-color': ['get', 'color'], 'line-width': ['interpolate', ['linear'], ['zoom'], 11, 4, 16, 10], 'line-opacity': 0.75 },
   }, before);
-  const done = new Map(); // id -> { zoom, feature } : tracé gardé, refait en zoomant (tuiles plus précises)
+  const done = new Map(); // id -> { zoom, feature|null } : tracé gardé (null = pas de route), refait en zoomant
+  let grid = null; // zones par case de 0,1° (recherche de la vue sans parcourir toute la France)
+  let gridData = null;
   let alive = true;
   let busy = false;
-  const update = async () => {
+  let again = null;
+  const buildGrid = (data) => {
+    grid = new Map();
+    const put = (k, z) => { if (!grid.has(k)) grid.set(k, []); grid.get(k).push(z); };
+    for (const z of data?.zones || []) {
+      if (z.p) put(`${Math.floor(z.p[0] * 10)}:${Math.floor(z.p[1] * 10)}`, z);
+      else if (z.line) {
+        const [w, so, e, n] = lineBbox(z.line);
+        for (let x = Math.floor(w * 10); x <= Math.floor(e * 10); x++) for (let y = Math.floor(so * 10); y <= Math.floor(n * 10); y++) put(`${x}:${y}`, z);
+      }
+    }
+    gridData = data;
+  };
+  // on ne calcule pas pendant une saisie (recherche, clavier) ni quand la carte est cachée
+  const userBusy = () => document.hidden || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '')
+    || !map.getContainer()?.offsetParent;
+  const later = (ms) => { clearTimeout(again); again = setTimeout(update, ms); };
+  async function update() {
     if (!alive || busy) return;
     const zoom = Math.floor(map.getZoom());
     if (zoom < 11) return;
+    if (userBusy()) { later(1500); return; }
     busy = true;
     try {
       const data = await loadRadars();
+      if (!data) return;
+      if (gridData !== data) buildGrid(data);
       const b = map.getBounds();
       const view = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()];
       const inView = (q) => q[0] >= view[0] && q[0] <= view[2] && q[1] >= view[1] && q[1] <= view[3];
-      let idx;
+      const seen = new Set();
+      const todo = [];
       let changed = false;
-      for (const z of data?.zones || []) {
-        const id = z.id;
-        const prev = done.get(id);
-        if (z.line) {
-          if (!prev && bboxOverlap(lineBbox(z.line), view)) {
-            done.set(id, { zoom: 99, feature: { type: 'Feature', properties: zoneProps(z), geometry: { type: 'LineString', coordinates: z.line } } });
-            changed = true;
+      for (let x = Math.floor(view[0] * 10); x <= Math.floor(view[2] * 10); x++) {
+        for (let y = Math.floor(view[1] * 10); y <= Math.floor(view[3] * 10); y++) {
+          for (const z of grid.get(`${x}:${y}`) || []) {
+            if (seen.has(z)) continue;
+            seen.add(z);
+            const prev = done.get(z.id);
+            if (z.line) {
+              if (!prev && bboxOverlap(lineBbox(z.line), view)) {
+                done.set(z.id, { zoom: 99, feature: { type: 'Feature', properties: zoneProps(z), geometry: { type: 'LineString', coordinates: z.line } } });
+                changed = true;
+              }
+            } else if (inView(z.p) && !(prev && prev.zoom >= Math.min(zoom, 14))) todo.push(z);
           }
-          continue;
         }
-        if (!z.p || !inView(z.p) || (prev && (prev.zoom >= Math.min(zoom, 14)))) continue;
-        idx ||= roadIndex(map);
-        if (!idx) break;
-        const line = roadZoneLine(idx, z);
-        if (!line) continue;
-        done.set(id, { zoom: Math.min(zoom, 14), feature: { type: 'Feature', properties: zoneProps(z), geometry: { type: 'LineString', coordinates: line } } });
-        changed = true;
       }
-      if (changed) map.getSource('radar-zones')?.setData({ type: 'FeatureCollection', features: [...done.values()].map((d) => d.feature) });
+      // par petits lots, pour ne jamais bloquer l'écran
+      const batch = todo.slice(0, 25);
+      const idx = batch.length ? roadIndex(map) : null;
+      for (const z of idx ? batch : []) {
+        const line = roadZoneLine(idx, z);
+        done.set(z.id, { zoom: Math.min(zoom, 14), feature: line ? { type: 'Feature', properties: zoneProps(z), geometry: { type: 'LineString', coordinates: line } } : null });
+        if (line) changed = true;
+      }
+      if (changed) map.getSource('radar-zones')?.setData({ type: 'FeatureCollection', features: [...done.values()].map((d) => d.feature).filter(Boolean) });
+      if (idx && todo.length > batch.length) later(60);
     } finally { busy = false; }
-  };
+  }
   map.on('idle', update);
   update();
-  return () => { alive = false; map.off('idle', update); };
+  return () => { alive = false; clearTimeout(again); map.off('idle', update); };
 }
 
 /** Texte d'une zone de la couche (clic sur la carte). */
