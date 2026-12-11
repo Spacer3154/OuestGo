@@ -64,6 +64,9 @@ export async function lineData(net, routeId) {
           trips: patterns.reduce((n, p) => n + p.trips.length, 0),
         };
       });
+      // Branches d'une même destination : sur le tronc commun, les trams de l'autre branche passent aussi
+      // (ex. A vers Porte de Plouzané après Pontanézen, qu'ils viennent de Gouesnou ou de Guipavas).
+      for (const d of directions) d.siblings = directions.filter((x) => x !== d && x.headsign === d.headsign).flatMap((x) => x.patterns);
       directions.sort((a, b) => b.trips - a.trips);
       // Directions dont l'arrêt de départ est le terminus de l'autre : on les met côte à côte (aller/retour)
       let shapes = null;
@@ -166,7 +169,7 @@ export function nextPassages(tt, dir, now = new Date()) {
   if (!tt) return out;
   const nowMin = nowMinutes(now);
   const pos = new Map(dir.stopIdx.map((s, i) => [s, i]));
-  for (const { p, start, offsets } of activeTrips(tt, dir.patterns, now)) {
+  for (const { p, start, offsets } of activeTrips(tt, [...dir.patterns, ...(dir.siblings || [])], now)) {
     if (start + offsets[offsets.length - 1] < nowMin) continue;
     const noBoard = new Set(p.no_board || []);
     for (let k = 0; k < p.stops.length - 1; k++) { // pas de départ au terminus
@@ -187,7 +190,8 @@ export function estimateVehicles(tt, dir, now = new Date()) {
   const nowMin = nowMinutes(now);
   const pos = new Map(dir.stopIdx.map((s, i) => [s, i]));
   const out = [];
-  for (const { p, start, offsets } of activeTrips(tt, dir.patterns, now)) {
+  const own = new Set(dir.patterns);
+  for (const { p, start, offsets } of activeTrips(tt, [...dir.patterns, ...(dir.siblings || [])], now)) {
     const first = start + offsets[0];
     const last = start + offsets[offsets.length - 1];
     if (nowMin < first || nowMin > last + 0.5) continue;
@@ -199,6 +203,8 @@ export function estimateVehicles(tt, dir, now = new Date()) {
     let i = pos.get(p.stops[k]);
     let j = k + 1 < p.stops.length ? pos.get(p.stops[k + 1]) : null;
     if (i == null && j == null) continue;
+    // autre branche : affiché seulement une fois arrivé sur le tronc commun
+    if (i == null && !own.has(p)) continue;
     const tNext = k + 1 < offsets.length ? start + offsets[k + 1] : tk;
     const frac = atStop || tNext === tk ? 0 : Math.min(1, (nowMin - tk) / (tNext - tk));
     out.push({
