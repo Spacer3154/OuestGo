@@ -17,6 +17,7 @@ public class MainActivity extends BridgeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(UpdaterPlugin.class);
         registerPlugin(BackgroundGuidancePlugin.class);
+        registerPlugin(VigilancePlugin.class);
         registerDiscordPresence();
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
