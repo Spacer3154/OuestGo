@@ -4,7 +4,7 @@
 // Sur le web ou sans le plugin, toutes les fonctions sont sans effet.
 import { getSetting, setSetting } from './db.js';
 
-// Niveau de détail du statut, choisi dans « À propos ». Du plus discret au plus précis :
+// Niveau de détail du statut, choisi dans « Paramètres ». Du plus discret au plus précis :
 //   off     : rien n'est affiché sur Discord ;
 //   app     : seulement « Utilise WestGo », sans page ni trajet ;
 //   reseau  : le mode et le réseau (« En bus sur Bibus »), sans ligne, arrêt, direction ni horaire ;

@@ -265,6 +265,8 @@ h1, h2 { margin: 0; }
 .presence-level input { margin-top: 3px; flex: none; }
 .presence-level > span { display: grid; gap: 2px; }
 .presence-level:has(input:checked) { border-color: var(--accent, currentColor); }
+.setting-row { display: flex; gap: 10px; align-items: center; }
+.prose a { text-decoration: underline; text-underline-offset: 2px; }
 
 @media (min-width: 900px) {
   .view:not(.with-map) > * { max-width: 760px; margin-left: auto; margin-right: auto; }
