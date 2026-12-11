@@ -1981,7 +1981,7 @@ async function main() {
   $('info-banner').addEventListener('click', () => { $('info-banner').hidden = true; });
   document.addEventListener('keydown', (e) => e.key === 'Escape' && closeDrawer());
 
-  const saved = await getSetting('position').catch(() => null);
+  const saved = await Promise.race([getSetting('position').catch(() => null), new Promise((r) => setTimeout(r, 3000, null))]);
   if (saved?.lat) app.position = { lat: saved.lat, lon: saved.lon, real: false };
 
   await initNetworks();
@@ -1993,6 +1993,7 @@ async function main() {
 
   window.addEventListener('hashchange', router);
   await router();
+  globalThis.__westgoBooted?.();
   locate().then((p) => p && watchPosition());
   // Vigilance météo : vérifiée au démarrage (même hors accueil), puis toutes les 15 min app ouverte.
   checkVigilance();
@@ -2003,5 +2004,6 @@ async function main() {
 
 main().catch((e) => {
   console.error(e);
+  globalThis.__westgoBooted?.();
   $('view').replaceChildren(h('p.empty', 'Impossible de charger les données. Réessayez avec une connexion.'));
 });
