@@ -271,7 +271,9 @@ class Guidance {
       look.badgeColor = leg.route.color || '#5b6b80';
       look.badgeText = leg.route.text_color || '#ffffff';
     }
-    const arr = s.kind === 'arrived' ? 'Trajet terminé' : `Arrivée à ${fmtTime(this.journey.arrMin)}`;
+    // arrivée finale : décalée du retard mesuré si le véhicule en cours est le dernier du trajet
+    const lastRide = s.kind === 'ride' && !this.steps.slice(this.i + 1).some((x) => x.kind === 'ride');
+    const arr = s.kind === 'arrived' ? 'Trajet terminé' : `Arrivée à ${fmtTime(this.journey.arrMin + (lastRide ? Math.max(0, Math.round(this.rideDelay())) : 0))}`;
     return { title: flat(m.title), text: [m.big, arr].filter(Boolean).join(' · '), look, sub: flat(m.lines[0] || '') };
   }
 
@@ -453,6 +455,7 @@ class Guidance {
         const r = progressOnPath(gps, s.pts, p);
         if (r && r.d < Math.max(300, gps.accuracy * 2)) p = Math.max(p, r.progress);
         this.offLine = !r || r.d > 600;
+        if (r && r.d < 150 && !this.offLine) this.measureDelay(s, p, now, gps);
       } else {
         p = Math.max(p, progressByTime(now - this.delay(s.leg), s.pts));
         this.offLine = false;
@@ -466,6 +469,34 @@ class Guidance {
       return !!this.alightAt && (dEnd > radius + 20 || Date.now() - this.alightAt > 120000);
     }
     return false;
+  }
+
+  // Avance / retard réel du véhicule d'après la position : heure actuelle moins l'heure théorique
+  // au point atteint sur la ligne (lissé). Sert à recalculer l'heure d'arrivée à chaque arrêt, même à l'heure.
+  measureDelay(s, p, now, gps) {
+    const k = Math.min(s.pts.length - 2, Math.floor(p));
+    const a = s.pts[k].time;
+    const b = s.pts[k + 1].time;
+    let d = now - (a + (p - k) * (b - a));
+    // à un arrêt le véhicule attend son heure : pas d'avance comptée ; en ligne, au plus 2 min d'avance
+    const nearStop = [s.pts[k], s.pts[k + 1]].some((t) => distanceM(gps.lat, gps.lon, t.lat, t.lon) <= this.stopRadius(gps));
+    d = Math.max(d, nearStop ? 0 : -2);
+    this.gpsDelay = this.gpsDelay == null ? d : this.gpsDelay * 0.6 + d * 0.4;
+    this.gpsDelayAt = Date.now();
+  }
+
+  // Retard à appliquer aux heures restantes du trajet : mesuré au GPS si récent, sinon temps réel / estimé.
+  rideDelay() {
+    const s = this.step;
+    if (s.kind !== 'ride') return 0;
+    if (this.gpsDelay != null && Date.now() - this.gpsDelayAt < 90000) return this.gpsDelay;
+    return this.delay(s.leg);
+  }
+
+  // Heure estimée de passage à l'arrêt k du trajet en cours (jamais dans le passé).
+  etaAt(k) {
+    const s = this.step;
+    return Math.round(Math.max(this.nowMin(), s.pts[k].time + this.rideDelay()));
   }
 
   stopRadius(gps) { return Math.min(AT_STOP_MAX_M, Math.max(AT_STOP_M, (gps?.accuracy || 0) * 0.6)); }
@@ -511,6 +542,7 @@ class Guidance {
 
   onStepChange(auto) {
     this.minDist = Infinity;
+    this.gpsDelay = null;
     this.progress = 0;
     this.alightAt = 0;
     this.offLine = false;
@@ -791,6 +823,19 @@ class Guidance {
     const st = s.kind === 'ride' ? this.stopState() : { next: 0, atStop: true };
     const cur = Math.min(n - 1, st.next);
     const tag = st.atStop ? 'Arrêt en cours' : 'Prochain arrêt';
+    // heures recalculées pour les arrêts à venir (progression réelle), heure théorique pour les arrêts passés
+    if (s.kind === 'ride') {
+      const d = this.rideDelay();
+      const last = n - 1;
+      this.sivItems.forEach((li, k) => {
+        const el = li.querySelector('.siv-time');
+        const t = k >= cur ? this.etaAt(k) : s.pts[k].time;
+        const txt = k === last ? `Descente · ${fmtTime(t)}` : fmtTime(t);
+        if (el.textContent !== txt) el.textContent = txt;
+        el.classList.toggle('siv-late', k >= cur && d >= 1);
+        el.classList.toggle('siv-live', k >= cur && this.gpsDelay != null);
+      });
+    }
     const key = `${cur}|${tag}`;
     if (key === this.sivKey) return;
     const moved = cur !== this.sivCur;
@@ -874,7 +919,6 @@ class Guidance {
     } else if (s.kind === 'ride') {
       const { next, atStop, left, n } = this.stopState();
       const here = atStop && next === n - 1;
-      const late = this.delay(s.leg);
       m.icon = this.ui.ICON[s.leg.route.type] || '🚌';
       if (here) {
         m.title = `Descendez ici : ${s.target.name}`;
@@ -885,9 +929,13 @@ class Guidance {
       }
       // petite mention au-dessus du nom : « Arrêt en cours » à l'arrêt, « Prochain arrêt » entre deux arrêts
       if (!here) m.lines.push(stopTag(this.h, atStop ? 'Arrêt en cours' : 'Prochain arrêt', s.pts[next].name));
-      m.lines.push(late >= 1
-        ? `Arrivée prévue ${fmtTime(s.leg.arr + late)} (retard de ${Math.round(late)} min)`
-        : `Arrivée prévue ${fmtTime(s.leg.arr)}`);
+      const d = this.rideDelay();
+      const eta = fmtTime(this.etaAt(n - 1));
+      const measured = this.gpsDelay != null && d === this.gpsDelay;
+      if (Math.round(d) >= 1) m.lines.push(`Arrivée estimée ${eta} (retard de ${Math.round(d)} min)`);
+      else if (Math.round(d) <= -1) m.lines.push(`Arrivée estimée ${eta} (en avance de ${-Math.round(d)} min)`);
+      else if (measured || this.delays.has(s.leg)) m.lines.push(`Arrivée estimée ${eta} · à l'heure`);
+      else m.lines.push(`Arrivée prévue ${fmtTime(s.leg.arr)}`);
       if (!gps) m.lines.push('Position estimée d\'après les horaires.');
       else if (this.offLine) m.lines.push('Position éloignée de la ligne : avancement estimé.');
       if (here) {
