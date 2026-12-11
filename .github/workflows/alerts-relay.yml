@@ -3,7 +3,8 @@ name: Relais info trafic
 # Toutes les ~10 min : lit les flux GTFS-RT d'alertes (pipeline/sources.toml) et publie un JSON par
 # réseau sur la branche `realtime`, servie par raw.githubusercontent.com (CORS ouvert) :
 #   https://raw.githubusercontent.com/<dépôt>/realtime/alerts/<id>.json
-# et les vigilances Météo-France : …/realtime/vigilance.json (pipeline/vigilance_relay.py).
+# et les vigilances Météo-France : …/realtime/vigilance.json (pipeline/vigilance_relay.py),
+# le trafic routier Bison Futé et les zones de contrôle radar : …/realtime/roads/*.json (pipeline/roads_relay.py).
 # La branche est réécrite à chaque passage (un seul commit) : l'historique ne grossit pas.
 
 on:
@@ -45,6 +46,13 @@ jobs:
           METEOFRANCE_API_KEY: ${{ secrets.METEOFRANCE_API_KEY }}
           METEOFRANCE_APPLICATION_ID: ${{ secrets.METEOFRANCE_APPLICATION_ID }}
         run: python pipeline/vigilance_relay.py /tmp/out
+
+      # Trafic routier (Bison Futé) + zones de contrôle radar. Les fiches radars officielles sont lues
+      # petit à petit (budget de temps par passage) et gardées dans roads/radars-cache.json.
+      - name: Lire le trafic routier et les radars
+        continue-on-error: true
+        timeout-minutes: 5
+        run: python pipeline/roads_relay.py /tmp/out --budget 120
 
       - name: Publier sur la branche realtime
         run: |

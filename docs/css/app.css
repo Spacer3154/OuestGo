@@ -408,3 +408,15 @@ h1, h2 { margin: 0; }
 .vigil-more { margin: 6px 0 0; font-size: .9rem; }
 .vigil-src { display: inline-block; margin-top: 6px; font-size: .78rem; color: var(--muted); }
 .vigil-rouge { box-shadow: 0 0 0 2px var(--vigil); }
+
+/* Voiture : bandeau de zone de contrôle radar (radars.js), affiché par le guidage voiture */
+.zone-banner { display: flex; flex-direction: column; gap: 2px; padding: 10px 14px; border-radius: 12px;
+  background: #e8710a; color: #fff; box-shadow: 0 2px 8px rgba(0, 0, 0, .25); }
+.zone-banner strong { font-size: 1.05rem; }
+.zone-banner span { font-size: .9rem; opacity: .95; }
+.zone-banner.zone-troncon, .zone-banner.zone-carrefour { background: #c5221f; }
+.zone-banner.zone-itineraire { background: #8430ce; }
+.zone-banner.zone-chantier { background: #f9ab00; color: #1f1f1f; }
+.zone-banner.zone-over { outline: 3px solid #fff; animation: zone-blink 1s steps(2, start) infinite; }
+@keyframes zone-blink { to { filter: brightness(1.25); } }
+@media (prefers-reduced-motion: reduce) { .zone-banner.zone-over { animation: none; } }

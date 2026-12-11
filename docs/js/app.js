@@ -1080,12 +1080,36 @@ async function ensureMap() {
     map.addControl(new maplibregl.NavigationControl({ showCompass: true }), 'bottom-right');
     await new Promise((r) => map.once('load', r));
     addMapLayers(map, style);
+    addRoadLayers(map);
     refreshStopsSource();
     onNetworkLoaded(() => refreshStopsSource());
     map.on('moveend', () => loadInView());
     return map;
   })();
   return app.mapReady;
+}
+
+// Zones de contrôle radar et trafic routier (voiture), sous les arrêts et les lignes.
+// Modules chargés à la demande : une erreur n'empêche pas la carte de s'afficher.
+async function addRoadLayers(map) {
+  if ((await getSetting('road-layers').catch(() => null)) === false) return;
+  try {
+    const [radars, traffic] = await Promise.all([import('./radars.js'), import('./roadtraffic.js')]);
+    const before = map.getLayer('stops') ? 'stops' : undefined;
+    radars.addRadarLayer(map, { before });
+    traffic.addTrafficLayer(map, { before });
+    // un arrêt touché passe avant : la zone autour n'affiche rien
+    const onStop = (e) => map.queryRenderedFeatures(e.point, { layers: ['stops', 'line-stops'].filter((l) => map.getLayer(l)) }).length > 0;
+    const show = (text) => (e) => { const f = e.features?.[0]; if (f && !onStop(e)) toast(text(f.properties)); };
+    map.on('click', 'road-traffic', show(traffic.trafficPopupText));
+    map.on('click', 'radar-zones-line', show(radars.zonePopupText));
+    map.on('click', 'radar-zones-fill', (e) => {
+      if (map.queryRenderedFeatures(e.point, { layers: ['road-traffic'] }).length) return; // l'événement trafic suffit
+      show(radars.zonePopupText)(e);
+    });
+  } catch (e) {
+    console.warn('[WestGo] radars et trafic routier', e);
+  }
 }
 
 async function loadStyle() {
@@ -1904,6 +1928,24 @@ async function renderSettings() {
       + 'Dans l\'application Android, la vérification continue même app fermée (toutes les 30 minutes environ).'),
   );
 
+  // Voiture : zones de contrôle radar et trafic routier.
+  const roadLayers = h('input', { type: 'checkbox' });
+  getSetting('road-layers').then((v) => { roadLayers.checked = v !== false; }).catch(() => { roadLayers.checked = true; });
+  roadLayers.addEventListener('change', () => setSetting('road-layers', roadLayers.checked)
+    .then(() => toast('Pris en compte au prochain lancement de l\'app')).catch(() => {}));
+  const radarAlerts = h('input', { type: 'checkbox' });
+  getSetting('radar-alerts').then((v) => { radarAlerts.checked = v !== false; }).catch(() => { radarAlerts.checked = true; });
+  radarAlerts.addEventListener('change', () => setSetting('radar-alerts', radarAlerts.checked).catch(() => {}));
+  const road = h('div.prose',
+    h('h2', 'Radars et trafic routier'),
+    h('label.setting-row', radarAlerts, ' Signaler les zones de contrôle pendant le guidage en voiture'),
+    h('label.setting-row', roadLayers, ' Afficher les zones de contrôle et le trafic routier sur la carte'),
+    h('p.small.muted', 'Comme le prévoit la loi, WestGo ne montre jamais l\'emplacement d\'un radar : il signale des zones de '
+      + 'contrôle (le radar est quelque part dans la zone), des carrefours et passages à niveau contrôlés (250 m avant), '
+      + 'les tronçons (700 m avant l\'entrée jusqu\'à 700 m après la sortie), les zones sécurisées à radars déplaçables '
+      + 'et les chantiers. Sources : Sécurité routière, data.gouv.fr, OpenStreetMap, Bison Futé (routes nationales).'),
+  );
+
   // Recherches récentes de l'itinéraire.
   const clearBtn = h('button.btn', { type: 'button' }, 'Effacer les recherches récentes');
   const syncRecent = async () => {
@@ -1922,7 +1964,7 @@ async function renderSettings() {
     clearBtn,
   );
 
-  view.append(discord, guide, weather, data);
+  view.append(discord, guide, road, weather, data);
 }
 
 // ---------- Hors-ligne, retour Android ----------

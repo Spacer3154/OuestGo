@@ -28,6 +28,10 @@ Le Service Worker fonctionne sur `localhost`. Pour voir une modification de la c
 | `docs/js/disruptions.js` | Info trafic dans le calcul d'itinéraire : arrêts non desservis (le véhicule passe sans s'arrêter), courses supprimées, fins de service anticipées, alertes affichées par tronçon |
 | `docs/js/geocode.js` | Recherche d'adresses postales et de lieux (entreprises, supermarchés, institutions, monuments), gratuite et sans clé : Géoplateforme IGN (adresses + index `poi`) et Photon / OpenStreetMap |
 | `docs/js/co2.js` | Empreinte carbone des trajets avec les facteurs d'émission de l'ADEME (Impact CO2, périmètre complet), comparée à la voiture thermique ; valeurs embarquées (hors-ligne) |
+| `docs/js/radars.js` | Voiture : zones de contrôle radar (jamais l'emplacement d'un radar) le long d'un tracé (`zonesAlong`), bandeau et annonce vocale pendant le guidage voiture, couche de carte |
+| `docs/js/roadtraffic.js` | Voiture : trafic routier Bison Futé (accidents, bouchons, travaux, fermetures) pour le calcul et le guidage voiture, couche de carte |
+| `docs/js/roadhooks.js` | Points d'accroche entre le calcul/guidage voiture et les modules radars/trafic |
+| `docs/js/roadgeo.js` | Géométrie le long d'un tracé routier (projection, distances, découpe) |
 | `docs/js/vigilance.js` | Vigilance Météo-France sur l'accueil (département de la position GPS), notifications à chaque hausse |
 | `docs/css/itinerary.css` | Styles de l'écran Itinéraire (chargés par `itinerary.js`) |
 | `docs/js/db.js` | IndexedDB : favoris, réglages, export/import JSON |
@@ -63,6 +67,12 @@ d'application OAuth2 sous `METEOFRANCE_APPLICATION_ID`). Sans clé, l'accueil n'
 
 L'app retrouve le département à partir de la position (Géoplateforme IGN) et notifie chaque hausse de
 niveau. Dans l'APK, `VigilancePlugin` / `VigilanceWorker` refont la vérification toutes les ~30 min app fermée.
+
+### Radars et trafic routier
+
+Le relais `pipeline/roads_relay.py` (même workflow, toutes les ~10 min) publie `roads/traffic.json` (Bison Futé,
+réseau national non concédé) et `roads/radars.json` (zones de contrôle) sur la branche `realtime`. Format et
+règles des zones : `docs/data/ROADS.md`. Aucune clé n'est nécessaire.
 
 ## Mise en ligne
 
