@@ -260,6 +260,11 @@ h1, h2 { margin: 0; }
 .drawer-foot { padding: 12px 22px calc(16px + env(safe-area-inset-bottom)); color: var(--muted); margin: 0; }
 
 .prose { padding: 8px 16px; max-width: 680px; }
+.presence-levels { display: grid; gap: 8px; margin: 8px 0; }
+.presence-level { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
+.presence-level input { margin-top: 3px; flex: none; }
+.presence-level > span { display: grid; gap: 2px; }
+.presence-level:has(input:checked) { border-color: var(--accent, currentColor); }
 
 @media (min-width: 900px) {
   .view:not(.with-map) > * { max-width: 760px; margin-left: auto; margin-right: auto; }

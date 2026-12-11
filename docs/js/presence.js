@@ -4,9 +4,22 @@
 // Sur le web ou sans le plugin, toutes les fonctions sont sans effet.
 import { getSetting, setSetting } from './db.js';
 
-const SETTING = 'discordPresence';
+// Niveau de détail du statut, choisi dans « À propos ». Du plus discret au plus précis :
+//   off     : rien n'est affiché sur Discord ;
+//   app     : seulement « Utilise WestGo », sans page ni trajet ;
+//   reseau  : le mode et le réseau (« En bus sur Bibus »), sans ligne, arrêt, direction ni horaire ;
+//   complet : ligne, direction, arrêt de descente et minuteur jusqu'à l'arrivée.
+export const PRESENCE_LEVELS = [
+  ['off', 'Désactivé', 'Rien n\'apparaît dans votre statut Discord.'],
+  ['app', 'Discret', 'Seulement « Utilise WestGo », sans page consultée ni trajet.'],
+  ['reseau', 'Réseau', 'Le mode et le réseau (« En bus sur Bibus »), sans ligne, arrêt, direction ni horaire.'],
+  ['complet', 'Complet', 'Ligne, direction, arrêt de descente et minuteur jusqu\'à l\'arrivée.'],
+];
+const DEFAULT_LEVEL = 'reseau';
+const SETTING = 'discordPresenceLevel';
+const OLD_SETTING = 'discordPresence'; // ancien réglage oui / non (0.2.20 et avant)
 let plugin;
-let enabled;
+let level;
 let last = null;
 
 function getPlugin() {
@@ -21,16 +34,21 @@ function getPlugin() {
 /** true si l'app peut afficher un statut Discord (APK avec le plugin). */
 export const presenceSupported = () => !!getPlugin();
 
-export async function isPresenceEnabled() {
-  if (enabled === undefined) enabled = (await getSetting(SETTING).catch(() => null)) !== false; // activé par défaut
-  return enabled;
+export async function getPresenceLevel() {
+  if (level !== undefined) return level;
+  const saved = await getSetting(SETTING).catch(() => null);
+  if (PRESENCE_LEVELS.some(([k]) => k === saved)) level = saved;
+  else level = (await getSetting(OLD_SETTING).catch(() => null)) === false ? 'off' : DEFAULT_LEVEL;
+  return level;
 }
 
-export async function setPresenceEnabled(on) {
-  enabled = !!on;
-  await setSetting(SETTING, enabled).catch(() => {});
-  if (!enabled) await getPlugin()?.clear().catch(() => {});
-  else { last = null; await push(); }
+export async function setPresenceLevel(l) {
+  if (!PRESENCE_LEVELS.some(([k]) => k === l)) return;
+  level = l;
+  await setSetting(SETTING, level).catch(() => {});
+  last = null;
+  if (level === 'off') await getPlugin()?.clear().catch(() => {});
+  else await push();
 }
 
 async function send(a) {
@@ -51,27 +69,39 @@ function clean(a) {
   };
 }
 
+// a = version complète, éventuellement avec a.reseau = { details, state } pour le niveau « Réseau ».
+// Hors niveau « Complet », le minuteur suit la session (heure d'ouverture de l'app) : une heure
+// d'arrivée trahirait la durée du trajet.
+function forLevel(a, lvl) {
+  if (!a) return null;
+  if (lvl === 'complet') return clean(a);
+  if (lvl === 'reseau' && a.reseau) return clean({ ...a.reseau, start: sessionStart });
+  return clean({ details: 'Utilise WestGo', state: 'Transports du Grand Ouest', start: sessionStart });
+}
+
 async function push() {
   if (!getPlugin()) return;
   // Le statut ne dépend pas du passage en arrière-plan : l'effacer à chaque sortie de l'app puis le
   // renvoyer au retour forçait le SDK Discord à se reconnecter à l'app Discord, sur le fil principal
   // Android, pile au moment où WestGo revenait au premier plan (appli grisée et figée au retour).
-  const cur = guide || browse;
+  const lvl = await getPresenceLevel();
+  const cur = lvl === 'off' ? null : forLevel(guide || browse, lvl);
   if (!cur) {
     if (last) { last = null; await plugin.clear().catch(() => {}); }
     return;
   }
   if (last && JSON.stringify(last) === JSON.stringify(cur)) return;
   last = cur;
-  if (await isPresenceEnabled()) await send(cur);
+  await send(cur);
 }
 
 /**
- * Statut pendant le guidage. a = { details, state, start?, end? } (start/end en ms depuis l'epoch).
- * Discord limite details/state à 128 caractères.
+ * Statut pendant le guidage. a = { details, state, start?, end?, reseau? } (start/end en ms depuis
+ * l'epoch ; reseau = { details, state } sans ligne, arrêt ni horaire). Discord limite details/state
+ * à 128 caractères.
  */
 export function setPresence(a) {
-  guide = clean(a);
+  guide = a;
   return push();
 }
 
@@ -81,8 +111,12 @@ export function clearPresence() {
   return push();
 }
 
-/** Statut hors guidage (page consultée), avec la durée depuis l'ouverture de l'app. */
-export function setBrowsing(details, state = 'WestGo, transports du Grand Ouest') {
-  browse = clean({ details, state, start: sessionStart });
+/**
+ * Statut hors guidage (page consultée), avec la durée depuis l'ouverture de l'app.
+ * reseau = { details, state } pour le niveau « Réseau » (sans nom d'arrêt ni de ligne) ; à défaut,
+ * details et state ne doivent rien dévoiler de plus que le type de page.
+ */
+export function setBrowsing(details, state = 'WestGo, transports du Grand Ouest', reseau) {
+  browse = { details, state, start: sessionStart, reseau: reseau || { details, state } };
   return push();
 }
