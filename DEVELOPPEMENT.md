@@ -28,9 +28,13 @@ Le Service Worker fonctionne sur `localhost`. Pour voir une modification de la c
 | `docs/js/disruptions.js` | Info trafic dans le calcul d'itinéraire : arrêts non desservis (le véhicule passe sans s'arrêter), courses supprimées, fins de service anticipées, alertes affichées par tronçon |
 | `docs/js/geocode.js` | Recherche d'adresses postales et de lieux (entreprises, supermarchés, institutions, monuments), gratuite et sans clé : Géoplateforme IGN (adresses + index `poi`) et Photon / OpenStreetMap |
 | `docs/js/co2.js` | Empreinte carbone des trajets avec les facteurs d'émission de l'ADEME (Impact CO2, périmètre complet), comparée à la voiture thermique ; valeurs embarquées (hors-ligne) |
+| `docs/js/car.js` | « Ma voiture » : profil du véhicule (modèle, catégorie, thermique / hybride / hybride rechargeable / bi-carburation Essence+GPL ou E85 / électrique), prix à la pompe (flux officiel data.economie.gouv.fr, moyenne à 25 km, repli sur des prix indicatifs), coût et CO2 d'un trajet en voiture, prix estimé des tickets de transport |
+| `docs/js/mycar.js` | Écran « Ma voiture » (`#/ma-voiture`) |
+| `docs/js/carroute.js` | Itinéraires voiture : jusqu'à 4 variantes (Géoplateforme IGN : le plus rapide, sans autoroute, le plus court ; OSRM : le plus rapide et ses variantes, péages), dénivelé (altimétrie IGN), trafic estimé selon l'heure, événements routiers, risque d'accident relatif, note et étiquettes (Recommandé, Le plus rapide…) |
+| `docs/js/carguide.js` | Guidage voiture : consignes vocales, heure d'arrivée recalculée en continu (allure constatée), recalcul hors tracé, vérification toutes les 5 min (événements, itinéraire plus rapide) ; plan `mode: 'drive'` envoyé au natif (Android Auto) |
+| `docs/js/roadhooks.js` | Points d'accroche partagés : fournisseurs d'événements routiers (`registerRoadEventsProvider`) et accroches du guidage voiture (`registerDriveHook`, pour les radars / zones de contrôle) |
 | `docs/js/radars.js` | Voiture : zones de contrôle radar (jamais l'emplacement d'un radar) le long d'un tracé (`zonesAlong`), bandeau et annonce vocale pendant le guidage voiture, couche de carte |
 | `docs/js/roadtraffic.js` | Voiture : trafic routier Bison Futé (accidents, bouchons, travaux, fermetures) pour le calcul et le guidage voiture, couche de carte |
-| `docs/js/roadhooks.js` | Points d'accroche entre le calcul/guidage voiture et les modules radars/trafic |
 | `docs/js/roadgeo.js` | Géométrie le long d'un tracé routier (projection, distances, découpe) |
 | `docs/js/vigilance.js` | Vigilance Météo-France sur l'accueil (département de la position GPS), notifications à chaque hausse |
 | `docs/css/itinerary.css` | Styles de l'écran Itinéraire (chargés par `itinerary.js`) |
