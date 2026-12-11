@@ -8,7 +8,8 @@
 // Dénivelé : service altimétrique de la Géoplateforme (RGE ALTI®).
 // Événements routiers (accidents, bouchons, travaux, fermetures) : fournis par roadhooks.js.
 //
-// planCar({ from, to, when, car, prices, passengers, signal }) -> { routes, errors }
+// planCar({ from, to, when, car, prices, passengers, avoid, signal }) -> { routes, errors }
+// avoid : { toll, motorway, ferry, tunnel } (booléens) — options « Éviter… » de l'itinéraire.
 
 import { roadEvents } from './roadhooks.js';
 import { tripCost } from './car.js';
@@ -156,6 +157,15 @@ async function fetchJson(url, signal) {
   }
 }
 
+/** Options « Éviter… » proposées dans l'itinéraire : [clé, libellé court, explication]. */
+export const AVOID_OPTIONS = [
+  ['toll', 'Péages', 'Évite les autoroutes à péage'],
+  ['motorway', 'Autoroutes', 'Évite autoroutes et voies express à chaussées séparées classées autoroute'],
+  ['ferry', 'Ferries et bacs', 'Évite les traversées en bateau (bacs de Loire, de Seine…)'],
+  ['tunnel', 'Tunnels', 'Évite les tunnels (matières dangereuses, gabarit, claustrophobie)'],
+];
+export const avoidCount = (avoid) => AVOID_OPTIONS.filter(([k]) => avoid?.[k]).length;
+
 const ll = (p) => `${p.lon.toFixed(6)},${p.lat.toFixed(6)}`;
 
 // Nom de rue d'une étape IGN : « Rue de Siam », « D 650 »…
@@ -166,12 +176,17 @@ function ignName(a) {
   return s && num ? `${s} (${num})` : s || num;
 }
 
-async function ignRoute(from, to, { optimization = 'fastest', resource = 'bdtopo-osrm', noMotorway = false } = {}, signal) {
+async function ignRoute(from, to, { optimization = 'fastest', resource = 'bdtopo-osrm', noMotorway = false, avoid = {} } = {}, signal) {
   const p = new URLSearchParams({
     resource, profile: 'car', optimization, start: ll(from), end: ll(to),
     geometryFormat: 'geojson', getSteps: 'true', getBbox: 'false', distanceUnit: 'meter', timeUnit: 'second',
   });
-  if (noMotorway) p.set('constraints', JSON.stringify({ constraintType: 'banned', key: 'waytype', operator: '=', value: 'autoroute' }));
+  // Géoplateforme : pas de contrainte « péage » ; éviter les autoroutes évite aussi les péages
+  const banned = [];
+  if (noMotorway || avoid.motorway || avoid.toll) banned.push('autoroute');
+  if (avoid.tunnel) banned.push('tunnel');
+  const cons = banned.map((value) => ({ constraintType: 'banned', key: 'waytype', operator: '=', value }));
+  if (cons.length) p.set('constraints', JSON.stringify(cons.length === 1 ? cons[0] : cons));
   const r = await fetchJson(`${IGN_ROUTE}?${p}`, signal);
   const coords = r?.geometry?.coordinates;
   if (!coords?.length) throw new Error('IGN : pas de tracé');
@@ -186,11 +201,12 @@ async function ignRoute(from, to, { optimization = 'fastest', resource = 'bdtopo
       });
     }
   }
-  return { source: 'ign', coords, distM: +r.distance, durS: +r.duration, steps, tollKnown: false };
+  return { source: 'ign', coords, distM: +r.distance, durS: +r.duration, steps, tollKnown: false, ferryKnown: false };
 }
 
-async function osrmRoutes(from, to, signal) {
-  const url = `${OSRM}${ll(from)};${ll(to)}?alternatives=3&steps=true&overview=full&geometries=geojson`;
+async function osrmRoutes(from, to, signal, avoid = {}) {
+  const ex = ['toll', 'motorway', 'ferry'].filter((k) => avoid[k]);
+  const url = `${OSRM}${ll(from)};${ll(to)}?alternatives=3&steps=true&overview=full&geometries=geojson&annotations=maxspeed${ex.length ? `&exclude=${ex.join(',')}` : ''}`;
   const r = await fetchJson(url, signal);
   if (r?.code !== 'Ok' || !r.routes?.length) throw new Error(`OSRM : ${r?.code || 'pas de tracé'}`);
   return r.routes.map((rt) => {
@@ -202,11 +218,15 @@ async function osrmRoutes(from, to, signal) {
         steps.push({
           type: m.type, modifier: m.modifier || '', exit: m.exit || null,
           name: [s.name, s.ref].filter(Boolean).join(' · ') || s.destinations || '', at: m.location || null,
-          distM: +s.distance || 0, durS: +s.duration || 0, classes,
+          distM: +s.distance || 0, durS: +s.duration || 0, classes, ferry: s.mode === 'ferry' || classes.includes('ferry'),
+          tunnel: classes.includes('tunnel'),
         });
       }
     }
-    return { source: 'osm', coords: rt.geometry.coordinates, distM: +rt.distance, durS: +rt.duration, steps, tollKnown: true };
+    // limitations de vitesse OSM par segment du tracé (km/h, null si inconnue)
+    const maxspeed = (rt.legs || []).flatMap((leg) => (leg.annotation?.maxspeed || []).map((m) => (
+      m && Number.isFinite(m.speed) ? (m.unit === 'mph' ? Math.round(m.speed * 1.609) : m.speed) : null)));
+    return { source: 'osm', maxspeed: maxspeed.length ? maxspeed : null, coords: rt.geometry.coordinates, distM: +rt.distance, durS: +rt.duration, steps, tollKnown: true, ferryKnown: true };
   });
 }
 
@@ -238,9 +258,11 @@ function anchorSteps(route) {
 
 // Kilomètres par type de voie, d'après les classes OSRM ou la vitesse moyenne des étapes.
 function roadMix(route) {
-  let motorway = 0; let toll = 0; let urban = 0; let rural = 0;
+  let motorway = 0; let toll = 0; let urban = 0; let rural = 0; let ferry = 0; let tunnel = 0;
   for (const s of route.steps) {
     const km = s.distM / 1000;
+    if (s.ferry) ferry += km;
+    if (s.tunnel) tunnel += km;
     const kmh = s.durS > 0 ? (s.distM / s.durS) * 3.6 : 50;
     const isMw = s.classes.includes('motorway') || (!route.tollKnown && kmh >= 95);
     if (s.classes.includes('toll')) toll += km;
@@ -248,7 +270,7 @@ function roadMix(route) {
     else if (kmh < 55) urban += km;
     else rural += km;
   }
-  Object.assign(route, { motorwayKm: motorway, tollKm: toll, urbanKm: urban, ruralKm: rural });
+  Object.assign(route, { motorwayKm: motorway, tollKm: toll, urbanKm: urban, ruralKm: rural, ferryKm: ferry, tunnelKm: tunnel });
 }
 
 // Trafic estimé selon le jour et l'heure (heures de pointe en ville, départs en week-end sur les axes).
@@ -345,12 +367,52 @@ function similar(a, b) {
 // ---------------------------------------------------------------- calcul
 
 /** Prépare un tracé brut (enrichissement sans réseau : consignes, types de voie, trafic estimé). */
-export function prepare(raw, when) {
+// Jeune permis (permis probatoire) : 110 au lieu de 130, 100 au lieu de 110, 80 au lieu de 90.
+export function youngLimit(limit) {
+  if (!limit) return limit;
+  if (limit >= 130) return 110;
+  if (limit >= 110) return 100;
+  if (limit >= 90) return 80;
+  return limit;
+}
+
+/** Limitation de vitesse (km/h) au segment i du tracé, ou null si inconnue. */
+export function limitAt(route, i, young = false) {
+  const v = route.maxspeed?.[Math.max(0, Math.min(i, (route.maxspeed?.length || 1) - 1))] ?? null;
+  return young ? youngLimit(v) : v;
+}
+
+// Temps de parcours recalculés avec les vitesses jeune permis : limitation OSM de l'étape si connue,
+// sinon déduite de la vitesse moyenne (≥ 100 km/h : autoroute à 130 ; 85-100 : voie express à 110 ;
+// 70-85 : route à 90).
+function applyYoung(route) {
+  const steps = route.steps;
+  steps.forEach((s, k) => {
+    if (!(s.durS > 0) || !(s.distM > 0)) return;
+    const kmh = (s.distM / s.durS) * 3.6;
+    let limit = null;
+    if (route.maxspeed) {
+      const end = steps[k + 1]?.i ?? route.coords.length - 1;
+      const counts = new Map();
+      for (let i = s.i ?? 0; i < end; i++) { const v = route.maxspeed[i]; if (v) counts.set(v, (counts.get(v) || 0) + 1); }
+      limit = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || null;
+    }
+    if (!limit) limit = kmh >= 100 ? 130 : kmh >= 85 ? 110 : kmh >= 70 ? 90 : null;
+    const yl = youngLimit(limit);
+    if (!limit || yl >= limit) return;
+    const newKmh = Math.min(kmh, yl * 0.95); // on roule un peu sous la limite en moyenne
+    s.durS = (s.distM / (newKmh / 3.6));
+  });
+  route.durS = steps.reduce((n, s) => n + s.durS, 0) || route.durS;
+}
+
+export function prepare(raw, when, { young = false } = {}) {
   const route = { ...raw };
   route.cum = cumulative(route.coords);
   if (!route.distM) route.distM = route.cum[route.cum.length - 1];
   anchorSteps(route);
   roadMix(route);
+  if (young) { applyYoung(route); route.young = true; }
   applyTraffic(route, when);
   route.events = [];
   applyRisk(route);
@@ -358,26 +420,39 @@ export function prepare(raw, when) {
 }
 
 /** Un seul itinéraire, le plus rapide (recalcul pendant le guidage). */
-export async function fastestRoute(from, to, when = new Date(), signal) {
+export async function fastestRoute(from, to, when = new Date(), signal, avoid = {}) {
+  const young = !!avoid.young;
   const tries = [
-    () => osrmRoutes(from, to, signal).then((l) => l[0]),
-    () => ignRoute(from, to, {}, signal),
+    () => osrmRoutes(from, to, signal, avoid).then((l) => l.find((r) => respects(prepareQuick(r), avoid)) || Promise.reject(new Error('options'))),
+    () => ignRoute(from, to, { avoid }, signal),
   ];
   let last;
   for (const t of tries) {
-    try { return prepare(await t(), when); } catch (e) { last = e; if (signal?.aborted) throw e; }
+    try { return prepare(await t(), when, { young }); } catch (e) { last = e; if (signal?.aborted) throw e; }
   }
   throw last;
 }
 
-export async function planCar({ from, to, when = new Date(), car = null, prices = null, passengers = 1, signal } = {}) {
+// Un tracé respecte-t-il les options ? (péages et ferries connus avec OSRM seulement)
+function prepareQuick(raw) { const r = { ...raw }; roadMix(r); return r; }
+export function respects(r, avoid = {}) {
+  if (avoid.toll && r.tollKm >= 0.3) return false;
+  if (avoid.motorway && r.tollKnown && r.motorwayKm >= 0.5) return false;
+  if (avoid.ferry && r.ferryKm > 0) return false;
+  if (avoid.tunnel && r.tunnelKm > 0) return false;
+  return true;
+}
+
+export async function planCar({ from, to, when = new Date(), car = null, prices = null, passengers = 1, avoid = {}, signal } = {}) {
   await loadRoadModules();
   const errors = [];
+  const noMw = avoid.motorway || avoid.toll;
   const tasks = [
-    ['osm', osrmRoutes(from, to, signal)],
-    ['fastest', ignRoute(from, to, {}, signal)],
-    ['nomotorway', ignRoute(from, to, { noMotorway: true }, signal)],
-    ['shortest', ignRoute(from, to, { optimization: 'shortest', resource: 'bdtopo-valhalla' }, signal)],
+    ['osm', osrmRoutes(from, to, signal, avoid)],
+    ['fastest', ignRoute(from, to, { avoid }, signal)],
+    // sans autoroute : variante utile seulement si les autoroutes ne sont pas déjà évitées
+    ['nomotorway', noMw ? Promise.reject(new Error('déjà sans autoroute')) : ignRoute(from, to, { noMotorway: true, avoid }, signal)],
+    ['shortest', ignRoute(from, to, { optimization: 'shortest', resource: 'bdtopo-valhalla', avoid }, signal)],
   ];
   const settled = await Promise.allSettled(tasks.map(([, p]) => p));
   const byKind = {};
@@ -397,8 +472,9 @@ export async function planCar({ from, to, when = new Date(), car = null, prices 
 
   const routes = [];
   for (const { raw, kind } of order) {
-    const r = prepare(raw, when);
+    const r = prepare(raw, when, { young: !!avoid.young });
     r.kind = kind;
+    if (!respects(r, avoid)) continue;
     const dup = routes.find((o) => similar(o, r));
     if (dup) { // même tracé : on garde les consignes OSRM mais on retient la nature de la variante
       if (kind === 'nomotorway' && dup.motorwayKm < 1) dup.kind = dup.kind === 'fastest' ? 'fastest' : 'nomotorway';
@@ -407,7 +483,7 @@ export async function planCar({ from, to, when = new Date(), car = null, prices 
     routes.push(r);
     if (routes.length >= MAX_ROUTES) break;
   }
-  if (!routes.length) throw Object.assign(new Error('Aucun itinéraire voiture'), { errors });
+  if (!routes.length) throw Object.assign(new Error('Aucun itinéraire voiture'), { errors, avoided: avoidCount(avoid) > 0 });
 
   // événements routiers et dénivelé, en parallèle
   const bbox = bboxOf(routes.flatMap((r) => [r.coords[0], r.coords[r.coords.length - 1], ...sample(r.coords, r.cum, 20)]), 0.05);
@@ -444,6 +520,7 @@ export function score(routes, { car, prices, passengers }) {
   for (const r of routes) {
     if (r.kind === 'nomotorway' || (r.motorwayKm < 0.5 && routes.some((o) => o.motorwayKm >= 5))) r.tags.push('Sans autoroute');
     if (r.tollKm < 0.5 && routes.some((o) => o.tollKm >= 1)) r.tags.push('Sans péage');
+    if (r.ferryKm > 0) r.tags.push('⛴ Traversée en bateau');
     r.label = r.tags[0] || 'Variante';
   }
   routes.sort((a, b) => a.score - b.score);

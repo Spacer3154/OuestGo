@@ -16,8 +16,9 @@ import { buildGraph, plan, nearbyStops, distanceM, walkMinutes, fmtTime, TRANSFE
 import { geocode } from './geocode.js';
 import { journeyCo2, co2Label, carComparison, legKm, SOURCE_URL as CO2_SOURCE } from './co2.js';
 import { getCar, fuelPrices, tripCost, transitFare, carLabel, euros, FUELS } from './car.js';
-import { planCar, viaLabel, score as scoreCarRoutes } from './carroute.js';
+import { planCar, viaLabel, score as scoreCarRoutes, AVOID_OPTIONS, avoidCount } from './carroute.js';
 import { startCarGuidance } from './carguide.js';
+import { stationsAlong, FUEL_LABEL, priceLabel, freshness } from './stations.js';
 import { getSetting, setSetting } from './db.js';
 import { startGuidance, whenStyleReady } from './guidance.js';
 import { loadAlerts, hasAlertsSource } from './alerts.js';
@@ -30,9 +31,10 @@ const LAYERS = ['itin-walk', 'itin-casing', 'itin-line', 'itin-inner', 'itin-lab
 const SOURCES = ['itin-lines', 'itin-points', 'itin-target', 'itin-me'];
 const MODES_KEY = 'itinerary-modes';
 const PAX_KEY = 'itinerary-passengers';
+const CAR_OPTS_KEY = 'car-options'; // { toll, motorway, ferry, tunnel, young }
 const TRAVEL_MODES = [['all', 'Tous'], ['transit', '🚌 Transports'], ['car', '🚗 Voiture']];
-const CAR_LAYERS = ['itin-carp-alt', 'itin-carp-casing', 'itin-carp-line', 'itin-carp-ends'];
-const CAR_SOURCES = ['itin-carp', 'itin-carp-pts'];
+const CAR_LAYERS = ['itin-carp-alt', 'itin-carp-casing', 'itin-carp-line', 'itin-carp-ends', 'itin-carp-st', 'itin-carp-st-label'];
+const CAR_SOURCES = ['itin-carp', 'itin-carp-pts', 'itin-carp-st'];
 const SORTS = [['dep', 'Départ'], ['dur', 'Plus rapide'], ['transfers', 'Moins de changements'], ['walk', 'Moins de marche']];
 
 // Libellé d'une correspondance (voir transferChecks)
@@ -210,9 +212,11 @@ class ItineraryView {
       h('span', { 'aria-hidden': 'true' }, '👥'), paxBtn(-1, 'Une personne de moins', '−'), this.paxLabel, paxBtn(1, 'Une personne de plus', '+'));
     this.travelBox = h('div', { class: 'itin-travel', role: 'radiogroup', 'aria-label': 'Modes de transport' });
     this.drawTravel();
-    getSetting(MODES_KEY).then((v) => { if (v && v !== this.travel) { this.travel = v; this.drawTravel(); } }).catch(() => {});
+    getSetting(MODES_KEY).then((v) => { if (v && v !== this.travel && !this.ctx.travel) { this.travel = v; this.drawTravel(); } }).catch(() => {});
     getSetting(PAX_KEY).then((v) => { if (v > 1) this.setPassengers(v, { silent: true }); }).catch(() => {});
     this.carBox = h('div', { class: 'itin-carbox', hidden: true });
+    this.carOpts = {};
+    getSetting(CAR_OPTS_KEY).then((v) => { if (v && typeof v === 'object') this.carOpts = v; }).catch(() => {});
     this.suggest = h('ul', { class: 'itin-suggest', role: 'listbox', hidden: true });
     this.status = h('p', { class: 'itin-status', role: 'status' });
     this.list = h('div', { class: 'itin-results' });
@@ -588,7 +592,7 @@ class ItineraryView {
       this.car = car;
       this.prices = prices;
       // « Arriver avant » : on part de l'heure voulue moins une durée estimée (corrigée ensuite)
-      const res = await planCar({ from: this.from, to: this.to, when, car, prices, passengers: this.passengers, signal: ctl.signal });
+      const res = await planCar({ from: this.from, to: this.to, when, car, prices, passengers: this.passengers, avoid: this.carOpts, signal: ctl.signal });
       if (token !== this.token || ctl.signal.aborted) return;
       this.carRoutes = res.routes;
       this.carWhen = when;
@@ -596,7 +600,9 @@ class ItineraryView {
     } catch (e) {
       if (token !== this.token || ctl.signal.aborted) return;
       console.warn('[WestGo] itinéraire voiture', e, e?.errors);
-      this.carError = navigator.onLine ? 'Itinéraire en voiture indisponible pour le moment.' : 'Itinéraire en voiture indisponible hors-ligne.';
+      this.carError = !navigator.onLine ? 'Itinéraire en voiture indisponible hors-ligne.'
+        : e?.avoided ? 'Aucun itinéraire en voiture ne respecte ces options. Essayez d\'en retirer une.'
+          : 'Itinéraire en voiture indisponible pour le moment.';
     }
     this.renderCar();
   }
@@ -615,7 +621,7 @@ class ItineraryView {
     const head = h('div', { class: 'itin-car-head' },
       h('h2', {}, '🚗 En voiture'),
       h('a', { class: 'itin-car-profile', href: '#/ma-voiture' }, this.car ? carLabel(this.car) : 'Renseigner ma voiture'));
-    out.push(head);
+    out.push(head, this.carOptionsRow());
     if (this.carError) out.push(h('p', { class: 'itin-car-wait' }, this.carError));
     const shown = this.carOpen || this.travel === 'car' ? routes : routes.slice(0, 1);
     shown.forEach((r, i) => out.push(this.carCard(r, i)));
@@ -633,13 +639,35 @@ class ItineraryView {
     }
     this.carBox.replaceChildren(...out);
     this.showLists();
+    this.drawStations([]);
     if (this.travel === 'car' && routes.length) this.drawCarOnMap(routes[0], { fit: false });
+  }
+
+  // Options : éviter péages / autoroutes / ferries / tunnels, vitesses jeune permis
+  carOptionsRow() {
+    const n = avoidCount(this.carOpts) + (this.carOpts.young ? 1 : 0);
+    const chip = (key, label, title) => h('button', {
+      class: `itin-chip itin-chip-sm${this.carOpts[key] ? ' on' : ''}`, type: 'button', title, 'aria-pressed': String(!!this.carOpts[key]),
+      onclick: () => {
+        this.carOpts = { ...this.carOpts, [key]: !this.carOpts[key] };
+        setSetting(CAR_OPTS_KEY, this.carOpts).catch(() => {});
+        if (this.from && this.to && !this.from.pending && !this.to.pending) this.searchCar(this.token);
+        else this.renderCar();
+      },
+    }, this.carOpts[key] ? `✓ ${label}` : label);
+    return h('details', { class: 'itin-car-opts', open: n > 0 || this.carOptsOpen || null, ontoggle: (e) => { this.carOptsOpen = e.currentTarget.open; } },
+      h('summary', {}, `Options${n ? ` (${n})` : ''}`),
+      h('div', { class: 'itin-car-opts-row' }, h('span', { class: 'itin-muted' }, 'Éviter :'),
+        AVOID_OPTIONS.map(([k, label, title]) => chip(k, label, title))),
+      h('div', { class: 'itin-car-opts-row' },
+        chip('young', '🔰 Jeune permis', 'Vitesses du permis probatoire : 110 sur autoroute, 100 sur voie express, 80 sur route')));
   }
 
   carCard(r, i) {
     const { dep, arr } = this.carTimes(r);
     const hm = (t) => new Date(t).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
     const tags = r.tags.map((t, k) => h('span', { class: `itin-tag${k ? ' itin-tag-soft' : ''}` }, t));
+    if (r.young) tags.push(h('span', { class: 'itin-tag itin-tag-soft' }, '🔰 Vitesses jeune permis'));
     if (r.closed) tags.unshift(h('span', { class: 'itin-tag itin-tag-closed' }, '⛔ Route fermée signalée'));
     const evs = (r.events || []).filter((e) => e.kind !== 'fermeture');
     if (evs.length) tags.push(h('span', { class: 'itin-tag itin-tag-traffic' }, `⚠ ${evs.length} événement${evs.length > 1 ? 's' : ''} sur la route`));
@@ -692,8 +720,12 @@ class ItineraryView {
         h('div', { class: 'itin-tags' }, r.tags.map((t) => h('span', { class: 'itin-tag' }, t))),
         h('small', {}, `🚗 ${distLabel(r.distM)}`, viaLabel(r) ? ` via ${viaLabel(r)}` : '',
           ` · sans trafic ${duration(Math.round(r.durS / 60))}`, r.motorwayKm >= 1 ? ` · ${Math.round(r.motorwayKm)} km de voie rapide` : ''),
+        h('div', { class: 'itin-car-sum' },
+          h('span', {}, '💶 ', h('strong', {}, euros(c.eur)), this.passengers > 1 ? ` (${euros(c.perPerson)} / pers.)` : ''),
+          r.gainM != null ? h('span', {}, `⛰ ↗ ${r.gainM} m`) : null,
+          h('span', {}, `🌱 ${co2Label(c.kgPerPerson)} / pers.`)),
         h('div', { class: 'itin-start-wrap' }, start)),
-      h('details', { class: 'itin-co2-box', open: true },
+      h('details', { class: 'itin-co2-box' },
         h('summary', {}, h('span', { 'aria-hidden': 'true' }, '💶'),
           h('span', {}, h('strong', {}, euros(c.eur)), this.passengers > 1 ? ` · ${euros(c.perPerson)} par personne (${this.passengers})` : ''),
           h('span', { class: 'itin-rs-chev', 'aria-hidden': 'true' })),
@@ -708,7 +740,7 @@ class ItineraryView {
       evs.length ? h('details', { class: 'itin-ride-alert', open: true },
         h('summary', {}, h('span', { 'aria-hidden': 'true' }, '⚠'), h('span', {}, `Sur la route : ${evs.length} événement${evs.length > 1 ? 's' : ''}`), h('span', { class: 'itin-rs-chev', 'aria-hidden': 'true' })),
         h('ul', { class: 'itin-car-list' }, evs)) : null,
-      h('div', { class: 'itin-co2' }, h('span', { 'aria-hidden': 'true' }, '🌱'), ` ${co2Label(c.kg)} CO₂e pour la voiture, soit ${co2Label(c.kgPerPerson)} par personne`),
+      this.stationsBox(r),
       h('h2', { class: 'itin-trip-title' }, 'Étapes du trajet'),
       h('ol', { class: 'itin-car-steps' }, steps),
     );
@@ -716,6 +748,44 @@ class ItineraryView {
     const draw = () => this.drawCarOnMap(r, { fit: true });
     if (this.mapSlot) this.showMapOnly({ into: this.mapSlot }).then(draw).catch(() => {});
     else draw();
+  }
+
+  // Stations-service à moins d'1 km du tracé, les moins chères pour le carburant de la voiture
+  stationsBox(r) {
+    const car = this.car;
+    if (car?.powertrain === 'elec') return null;
+    const fuel = car ? (car.powertrain === 'bicarbu' && car.useFuel2 ? car.fuel2 : car.fuel) : 'e10';
+    if (!FUEL_LABEL[fuel]) return null;
+    const list = h('ol', { class: 'itin-car-list itin-st-list' }, h('li', { class: 'itin-muted' }, 'Recherche des stations…'));
+    const box = h('details', { class: 'itin-co2-box' },
+      h('summary', {}, h('span', { 'aria-hidden': 'true' }, '⛽'), h('span', {}, `Stations sur le trajet (${FUEL_LABEL[fuel]})`), h('span', { class: 'itin-rs-chev', 'aria-hidden': 'true' })),
+      list, h('p', { class: 'itin-muted' }, 'À moins d\'1 km de l\'itinéraire, les moins chères d\'abord. Prix officiels prix-carburants.gouv.fr.'));
+    stationsAlong(r, fuel, 1).then((st) => {
+      if (!box.isConnected && !list.isConnected) return;
+      const top = st.slice(0, 6);
+      list.replaceChildren(...(top.length ? top.map((s, k) => h('li', {},
+        h('strong', {}, priceLabel(s.price)), ` · ${s.address || 'Station'}, ${s.city}`,
+        h('small', { class: 'itin-muted' }, ` · au km ${Math.round(s.alongM / 1000)}${s.offM > 150 ? ` (détour ${distLabel(s.offM * 2)})` : ''} · ${freshness(s.updated[fuel])}`),
+        k === 0 && this.car ? h('small', { class: 'itin-muted' }, ` · plein de 40 L : ${euros(s.price * 40)}`) : null))
+        : [h('li', { class: 'itin-muted' }, 'Aucune station trouvée le long du trajet.')]));
+      if (top.length) box.querySelector('summary span:nth-child(2)').textContent = `Stations sur le trajet (${FUEL_LABEL[fuel]}) · dès ${priceLabel(top[0].price)}`;
+      this.drawStations(top);
+    }).catch(() => list.replaceChildren(h('li', { class: 'itin-muted' }, 'Prix des carburants indisponibles pour le moment.')));
+    return box;
+  }
+
+  drawStations(list) {
+    const map = this.ctx.map;
+    if (!map) return;
+    const data = { type: 'FeatureCollection', features: list.map((s) => ({ type: 'Feature', properties: { price: s.price.toFixed(3).replace('.', ',') }, geometry: { type: 'Point', coordinates: [s.lon, s.lat] } })) };
+    whenStyleReady(map, () => {
+      if (map.getSource('itin-carp-st')) { map.getSource('itin-carp-st').setData(data); return; }
+      map.addSource('itin-carp-st', { type: 'geojson', data });
+      map.addLayer({ id: 'itin-carp-st', type: 'circle', source: 'itin-carp-st', paint: { 'circle-radius': 6, 'circle-color': '#f59e0b', 'circle-stroke-color': '#fff', 'circle-stroke-width': 2 } });
+      map.addLayer({ id: 'itin-carp-st-label', type: 'symbol', source: 'itin-carp-st', minzoom: 10,
+        layout: { 'text-field': ['concat', '⛽ ', ['get', 'price']], 'text-font': ['Noto Sans Regular'], 'text-size': 11, 'text-offset': [0, -1.2], 'text-optional': true },
+        paint: { 'text-color': '#92400e', 'text-halo-color': '#fff', 'text-halo-width': 1.5 } });
+    });
   }
 
   // Carte sans trajet en transports (le détail voiture dessine ses propres couches)
@@ -788,7 +858,7 @@ class ItineraryView {
     this.hideCarOnMap();
     for (const id of LAYERS) if (this.ctx.map?.getLayer(id)) this.ctx.map.setLayoutProperty(id, 'visibility', 'none');
     this.guide = startCarGuidance({
-      host: this.c, route: r, from: this.from, to: this.to, map: this.ctx.map, h,
+      host: this.c, route: r, from: this.from, to: this.to, map: this.ctx.map, h, options: this.carOpts,
       onExit: () => { this.stopGuide(); this.renderCarDetail(r); },
     });
   }
@@ -1270,6 +1340,8 @@ export async function openItinerary(container, ctx = {}) {
   if (ctx.from) view.setPlace('from', asPlace(ctx.from));
   else if (ctx.position || 'geolocation' in navigator) view.setPlace('from', { kind: 'position', label: 'Ma position', pending: true });
   if (ctx.to) view.setPlace('to', asPlace(ctx.to));
+  else if (ctx.toPlace) view.setPlace('to', ctx.toPlace);
+  if (ctx.travel && TRAVEL_MODES.some(([k]) => k === ctx.travel)) { view.travel = ctx.travel; view.drawTravel(); }
   if (view.from && view.to) view.search();
   else (view.from ? view.toInput : view.fromInput).focus();
   return {
