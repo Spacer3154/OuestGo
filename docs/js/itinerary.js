@@ -405,6 +405,7 @@ class ItineraryView {
     let journeys = [];
     if (origins.length && targets.length && !arriveBy) {
       journeys = plan(graph, { day, depMin, origins, targets, maxRounds: 6, horizon: 18 * 60, blocked }, 5);
+      if (this.late) journeys = this.withLateTrip(graph, { day, depMin, origins, targets, blocked }, journeys);
     } else if (origins.length && targets.length) {
       // « Arriver avant » : on cherche sur une fenêtre qui précède l'heure voulue (de plus en plus large)
       // (la première qui donne un trajet arrivé à temps) et on garde ceux qui partent le plus tard.
@@ -419,6 +420,7 @@ class ItineraryView {
         if (token !== this.token || start === 0) break;
       }
     }
+    this.late = null;
     if (token !== this.token) return;
     this.results = journeys;
     this.day = day;
@@ -426,6 +428,49 @@ class ItineraryView {
     const walk = walkMinutes(direct);
     const walkOnly = direct <= 2500 ? { walk, dist: direct, depMin: arriveBy ? depMin - walk : depMin } : null;
     this.renderResults(journeys, walkOnly, { origins, targets });
+  }
+
+  // Recalcul après un retard : le bus attendu (heure théorique déjà passée) reste proposé s'il peut encore
+  // passer, avec son retard (temps réel, ou estimé quand on l'attend à l'arrêt), à côté des trajets suivants.
+  withLateTrip(graph, q, journeys) {
+    const L = this.late;
+    const start = Math.max(0, Math.floor(L.dep) - 20); // laisse le temps de marcher jusqu'à l'arrêt
+    if (Math.floor(L.dep) - 1 >= q.depMin) return journeys;
+    const isLate = (l) => l.mode === 'transit' && l.route.id === L.routeId && Math.abs(l.dep - L.dep) < 0.5
+      && graph.stops[l.from].net.id === L.netId && graph.stops[l.from].stop.id === L.stopId;
+    const extra = plan(graph, { ...q, depMin: start, maxRounds: 6, horizon: q.depMin - start + 1 }, 5).filter((j) => {
+      const first = j.legs.find((l) => l.mode === 'transit');
+      if (!first || !isLate(first)) return false;
+      // on doit pouvoir rejoindre l'arrêt avant le passage (retardé) du bus
+      const k0 = j.legs.indexOf(first);
+      const walkTo = j.legs.slice(0, k0).reduce((n, l) => n + l.minutes, 0);
+      if (q.depMin + walkTo > first.dep + L.delay + 0.5) return false;
+      // correspondance suivante encore possible avec le retard ?
+      const k = j.legs.indexOf(first);
+      let t = first.arr + L.delay;
+      for (const l of j.legs.slice(k + 1)) {
+        if (l.mode === 'walk') t += l.minutes;
+        else return t <= l.dep + 0.01;
+      }
+      return true;
+    });
+    for (const j of extra) {
+      const first = j.legs.find((l) => l.mode === 'transit');
+      const k = j.legs.indexOf(first);
+      first.lateBy = L.delay;
+      j.lateBy = L.delay;
+      j.lateLive = L.live;
+      // la marche d'accès part avec le retard ; l'arrivée aussi si ce bus est le dernier véhicule
+      j.legs.slice(0, k).forEach((l) => { l.dep += L.delay; l.arr += L.delay; });
+      j.depMin += L.delay;
+      if (!j.legs.slice(k + 1).some((l) => l.mode === 'transit')) {
+        j.legs.slice(k + 1).forEach((l) => { l.dep += L.delay; l.arr += L.delay; });
+        j.arrMin += L.delay;
+      }
+    }
+    const key = (j) => j.legs.filter((l) => l.mode === 'transit').map((l) => `${l.route.id}@${l.dep}`).join('|');
+    const seen = new Set(extra.map(key));
+    return [...extra, ...journeys.filter((j) => !seen.has(key(j)))].sort((a, b) => a.arrMin - b.arrMin || a.transfers - b.transfers);
   }
 
   // ---------- écran 2 : résultats
@@ -478,6 +523,7 @@ class ItineraryView {
       const walked = walkDist(j);
       const tags = [];
       if (journeys.length > 1 && j.arrMin - j.depMin === fastest && journeys.some((o) => o.arrMin - o.depMin > fastest)) tags.push(h('span', { class: 'itin-tag' }, 'Le plus rapide'));
+      if (j.lateBy != null) tags.push(h('span', { class: 'itin-tag itin-tag-late' }, j.lateBy >= 1 ? `Votre bus · retard ${Math.round(j.lateBy)} min${j.lateLive ? ' (temps réel)' : ''}` : 'Votre bus · temps réel'));
       if (soon != null) tags.push(h('span', { class: 'itin-tag itin-tag-soon' }, soon === 0 ? 'Maintenant' : `Dans ${soon} min`));
       if (j.legs.some((l) => this.alertsFor(l).length)) tags.push(h('span', { class: 'itin-tag itin-tag-traffic' }, '⚠ Info trafic'));
       const skipped = j.legs.reduce((n, l) => n + (l.stops || []).filter((st) => st.closed).length, 0);
@@ -697,6 +743,7 @@ class ItineraryView {
       onExit: () => { this.stopGuide(); this.renderDetail(j); },
       onReplan: (p) => {
         this.stopGuide();
+        this.late = p.late || null; // bus attendu encore rattrapable : reste proposé par le calcul
         this.setPlace('from', { kind: 'position', label: 'Ma position', lat: p.lat, lon: p.lon });
         this.mode.value = 'dep';
         this.when.value = toLocalInput(new Date());
