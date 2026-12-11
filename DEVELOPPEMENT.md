@@ -27,6 +27,7 @@ Le Service Worker fonctionne sur `localhost`. Pour voir une modification de la c
 | `docs/js/raptor.js` | Calcul d'itinéraire (algorithme RAPTOR) sur les `timetable.json`, multi-réseaux, correspondances à pied |
 | `docs/js/disruptions.js` | Info trafic dans le calcul d'itinéraire : arrêts non desservis (le véhicule passe sans s'arrêter), courses supprimées, fins de service anticipées, alertes affichées par tronçon |
 | `docs/js/geocode.js` | Recherche d'adresses gratuite sans clé (Géoplateforme IGN, puis Photon / OpenStreetMap) |
+| `docs/js/vigilance.js` | Vigilance Météo-France sur l'accueil (département de la position GPS), notifications à chaque hausse |
 | `docs/css/itinerary.css` | Styles de l'écran Itinéraire (chargés par `itinerary.js`) |
 | `docs/js/db.js` | IndexedDB : favoris, réglages, export/import JSON |
 | `docs/sw.js` | Service Worker : coquille en cache, données en « réseau d'abord », tuiles en « cache d'abord » |
@@ -49,6 +50,18 @@ du moment (`alerts.js`) est appliquée par `disruptions.js` : arrêts non desser
 d'adresses passe par Internet (Géoplateforme IGN, Photon) ; les arrêts et le calcul fonctionnent hors-ligne
 une fois les horaires en cache.
 Dès que `docs/data/networks.json` est publié, l'app l'utilise à la place du jeu d'exemple.
+
+### Vigilance météo
+
+Le relais `pipeline/vigilance_relay.py` (workflow *Relais info trafic*, toutes les ~10 min) lit la carte de
+vigilance de l'API Météo-France « DPVigilance » et publie `vigilance.json` sur la branche `realtime`.
+L'API demande un compte gratuit sur [portail-api.meteofrance.fr](https://portail-api.meteofrance.fr) :
+s'abonner à l'API *Données Publiques Vigilance*, générer une clé (« API Key ») et l'ajouter dans
+*Settings → Secrets and variables → Actions* sous le nom `METEOFRANCE_API_KEY` (ou bien l'identifiant
+d'application OAuth2 sous `METEOFRANCE_APPLICATION_ID`). Sans clé, l'accueil n'affiche simplement pas de bandeau.
+
+L'app retrouve le département à partir de la position (Géoplateforme IGN) et notifie chaque hausse de
+niveau. Dans l'APK, `VigilancePlugin` / `VigilanceWorker` refont la vérification toutes les ~30 min app fermée.
 
 ## Mise en ligne
 

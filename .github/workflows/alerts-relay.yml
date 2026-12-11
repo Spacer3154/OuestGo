@@ -3,6 +3,7 @@ name: Relais info trafic
 # Toutes les ~10 min : lit les flux GTFS-RT d'alertes (pipeline/sources.toml) et publie un JSON par
 # réseau sur la branche `realtime`, servie par raw.githubusercontent.com (CORS ouvert) :
 #   https://raw.githubusercontent.com/<dépôt>/realtime/alerts/<id>.json
+# et les vigilances Météo-France : …/realtime/vigilance.json (pipeline/vigilance_relay.py).
 # La branche est réécrite à chaque passage (un seul commit) : l'historique ne grossit pas.
 
 on:
@@ -35,6 +36,15 @@ jobs:
 
       - name: Lire les flux d'alertes
         run: python pipeline/alerts_relay.py /tmp/out
+
+      # Vigilances Météo-France -> vigilance.json (clé du portail-api.meteofrance.fr dans les secrets ;
+      # sans clé, l'étape ne fait rien et l'app n'affiche pas de bandeau).
+      - name: Lire les vigilances météo
+        continue-on-error: true
+        env:
+          METEOFRANCE_API_KEY: ${{ secrets.METEOFRANCE_API_KEY }}
+          METEOFRANCE_APPLICATION_ID: ${{ secrets.METEOFRANCE_APPLICATION_ID }}
+        run: python pipeline/vigilance_relay.py /tmp/out
 
       - name: Publier sur la branche realtime
         run: |
