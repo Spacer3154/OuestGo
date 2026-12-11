@@ -244,7 +244,12 @@ class ItineraryView {
       input.addEventListener('focus', () => { this.root.classList.remove('itin-detail'); this.showSuggestions(input, which); });
       input.addEventListener('input', () => {
         this[which] = null;
-        this.showSuggestions(input, which);
+        // frappe : on attend une courte pause avant de chercher (évite de recalculer à chaque lettre)
+        // et on abandonne tout de suite la recherche d'adresses en cours, devenue inutile
+        clearTimeout(this.typeTimer);
+        clearTimeout(this.geoTimer);
+        this.searchAbort?.abort();
+        this.typeTimer = setTimeout(() => this.showSuggestions(input, which), input.value.trim() ? 140 : 0);
       });
       input.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') {

@@ -540,7 +540,15 @@ async function renderSchedules(tab = 'arrets', query, alive) {
     debounced();
     if (!allLoaded()) loadAll((done, total) => { progress = [done, total]; });
   });
-  const off = onNetworkLoaded(() => input.value.trim() && debounced());
+  // pendant le chargement de tous les réseaux, on rafraîchit les résultats au plus toutes les 800 ms
+  let lastNet = 0;
+  const onNet = () => {
+    if (!input.value.trim()) return;
+    clearTimeout(t);
+    const wait = Math.max(120, 800 - (Date.now() - lastNet));
+    t = setTimeout(() => { lastNet = Date.now(); runSearch(); }, wait);
+  };
+  const off = onNetworkLoaded(onNet);
   app.cleanup.push(off, () => clearTimeout(t));
   posListeners.add(showNear);
   app.cleanup.push(() => posListeners.delete(showNear));
@@ -582,7 +590,12 @@ async function renderLinesTab(view, _query, alive) {
   let t = null;
   const debounced = () => { clearTimeout(t); t = setTimeout(runSearch, 150); };
   input.addEventListener('input', () => { debounced(); loadAll(); });
-  const off = onNetworkLoaded(() => input.value.trim() && debounced());
+  let lastNet = 0;
+  const off = onNetworkLoaded(() => {
+    if (!input.value.trim()) return;
+    clearTimeout(t);
+    t = setTimeout(() => { lastNet = Date.now(); runSearch(); }, Math.max(150, 800 - (Date.now() - lastNet)));
+  });
   app.cleanup.push(off, () => clearTimeout(t));
   if (input.value.trim()) { runSearch(); loadAll(); } else showNear();
 }
@@ -1421,11 +1434,17 @@ function tempStopsGeo(list) {
 }
 
 let stopsRefresh = null;
+// Reconstruire la couche de tous les arrêts est coûteux (des dizaines de milliers de points) :
+// pendant le chargement de tous les réseaux (recherche), on ne le fait pas tant que la carte est cachée,
+// et on regroupe les arrivées de réseaux. La carte se met à jour quand elle réapparaît.
+let stopsDirty = false;
 function refreshStopsSource() {
   clearTimeout(stopsRefresh);
   stopsRefresh = setTimeout(() => {
     const src = app.map?.getSource('stops');
     if (!src) return;
+    if (!getMapEl()?.isConnected || !getMapEl().offsetParent) { stopsDirty = true; return; }
+    stopsDirty = false;
     refreshDisruptions();
     const features = [];
     for (const net of nets.loaded.values()) {
@@ -1440,7 +1459,7 @@ function refreshStopsSource() {
       }
     }
     src.setData({ type: 'FeatureCollection', features });
-  }, 100);
+  }, allLoaded() ? 100 : 700);
 }
 
 function updateMeMarker() {
@@ -1470,6 +1489,7 @@ function showMapIn(container) {
   const el = getMapEl();
   container.append(el);
   app.map?.resize();
+  if (stopsDirty) refreshStopsSource();
 }
 
 function hideStops(map) {

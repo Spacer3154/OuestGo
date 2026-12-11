@@ -219,9 +219,19 @@ export const looksLikeAddress = (q) => ADDRESS_RE.test(q);
  * Une adresse postale tapée fait passer les adresses IGN en premier ; sinon les lieux
  * (entreprises, magasins, institutions, monuments) sont intercalés avec les adresses.
  */
+const memo = new Map(); // dernières recherches (retour arrière, même texte retapé) : pas de nouvel appel réseau
 export async function geocode(q, near = null, signal = undefined) {
   q = q.trim();
   if (q.length < 3 || !navigator.onLine) return [];
+  const key = `${q.toLowerCase()}|${near && Number.isFinite(near.lat) ? `${near.lat.toFixed(2)},${near.lon.toFixed(2)}` : ''}`;
+  if (memo.has(key)) return memo.get(key);
+  const out = await geocodeNow(q, near, signal);
+  memo.set(key, out);
+  if (memo.size > 40) memo.delete(memo.keys().next().value);
+  return out;
+}
+
+async function geocodeNow(q, near, signal) {
   const addressy = looksLikeAddress(q);
   const [a, b, c] = await Promise.allSettled([
     ignAddress(q, near, signal),
