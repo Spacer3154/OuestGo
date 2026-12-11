@@ -18,7 +18,7 @@ import { presenceSupported, PRESENCE_LEVELS, getPresenceLevel, setPresenceLevel,
 import { networkLogo } from './logos.js';
 import { h, icon, badge, badges, waitLabel, isMajorType, isTramType, setDisruptedRoutes } from './ui.js';
 
-const VERSION = '0.2.11';
+const VERSION = '0.2.22';
 
 // replaceChildren/append affichent « null » pour un enfant absent : on ignore null, undefined et false.
 for (const proto of [Element.prototype, DocumentFragment.prototype]) {
@@ -101,6 +101,7 @@ const routes = [
   [/^favoris$/, renderFavorites],
   [/^itineraire$/, renderItinerary],
   [/^reseaux$/, renderNetworks],
+  [/^parametres$/, renderSettings],
   [/^a-propos$/, renderAbout],
 ];
 
@@ -115,6 +116,7 @@ const BROWSING = [
   [/^favoris$/, 'Consulte ses favoris'],
   [/^itineraire$/, 'Prépare un itinéraire'],
   [/^reseaux$/, 'Parcourt les réseaux'],
+  [/^parametres$/, 'Dans les paramètres'],
 ];
 
 export const go = (path, { replace = false } = {}) => {
@@ -191,6 +193,7 @@ const MENU = [
   ['carte', 'map', 'Carte'],
   ['favoris', 'star', 'Favoris'],
   ['reseaux', 'network', 'Réseaux'],
+  ['parametres', 'settings', 'Paramètres'],
   ['a-propos', 'info', 'À propos'],
 ];
 
@@ -1791,7 +1794,19 @@ function renderAbout() {
     h('p', `Données : GTFS publiés par les réseaux et transport.data.gouv.fr (Licence Ouverte / ODbL), mises à jour chaque nuit. Dernière mise à jour : ${gen}.`),
     h('p', 'Carte : © OpenStreetMap contributors, OpenFreeMap, MapLibre.'),
     h('p.small.muted', 'Les horaires affichés sont théoriques. Les positions des véhicules sont estimées à partir de ces horaires.'),
+    h('p', 'Développé par ', h('a', { href: 'https://github.com/Spacer3154', target: '_blank', rel: 'noopener' }, 'Spacer3154'),
+      ' · ', h('a', { href: 'https://github.com/Spacer3154/WestGo', target: '_blank', rel: 'noopener' }, 'code source sur GitHub'), '.'),
+    h('p.small.muted', 'Statut Discord, guidage vocal et recherches récentes : voir ', h('a', { href: '#/parametres' }, 'Paramètres'), '.'),
   ));
+}
+
+// ---------- Paramètres ----------
+async function renderSettings() {
+  header({ title: 'Paramètres' });
+  const view = $('view');
+
+  // Statut Discord (APK Android avec le plugin seulement).
+  const discord = h('div.prose', h('h2', 'Statut Discord'));
   if (presenceSupported()) {
     const radios = PRESENCE_LEVELS.map(([key, label, desc]) => {
       const input = h('input', { type: 'radio', name: 'discord-level', value: key });
@@ -1799,13 +1814,44 @@ function renderAbout() {
       return [input, h('label.presence-level', input, h('span', h('strong', label), h('span.small.muted', desc)))];
     });
     getPresenceLevel().then((lvl) => radios.forEach(([input]) => { input.checked = input.value === lvl; }));
-    $('view').append(h('div.prose',
-      h('h2', 'Statut Discord'),
+    discord.append(
       h('p', 'Ce que WestGo affiche de votre activité (page consultée, trajet en guidage) dans votre statut Discord :'),
       h('div.presence-levels', { role: 'radiogroup', 'aria-label': 'Niveau de détail du statut Discord' }, radios.map(([, l]) => l)),
       h('p.small.muted', 'Passe par l\'application Discord installée sur ce téléphone. Aucun identifiant n\'est demandé.'),
-    ));
+    );
+  } else {
+    discord.append(h('p.small.muted', 'Disponible dans l\'application Android, avec l\'application Discord installée sur le téléphone.'));
   }
+
+  // Guidage vocal : même réglage que le bouton haut-parleur du guidage.
+  const voice = h('input', { type: 'checkbox' });
+  getSetting('guide-voice').then((v) => { voice.checked = v !== false; }).catch(() => { voice.checked = true; });
+  voice.addEventListener('change', () => setSetting('guide-voice', voice.checked).catch(() => {}));
+  const guide = h('div.prose',
+    h('h2', 'Guidage'),
+    h('label.setting-row', voice, ' Annonces vocales pendant le guidage'),
+    h('p.small.muted', 'Modifiable aussi pendant un guidage avec le bouton haut-parleur.'),
+  );
+
+  // Recherches récentes de l'itinéraire.
+  const clearBtn = h('button.btn', { type: 'button' }, 'Effacer les recherches récentes');
+  const syncRecent = async () => {
+    const recent = (await getSetting('itinerary-recent').catch(() => null)) || [];
+    clearBtn.disabled = !recent.length;
+  };
+  clearBtn.addEventListener('click', async () => {
+    await setSetting('itinerary-recent', []).catch(() => {});
+    toast('Recherches récentes effacées');
+    syncRecent();
+  });
+  syncRecent();
+  const data = h('div.prose',
+    h('h2', 'Données sur cet appareil'),
+    h('p', 'Les lieux recherchés dans l\'itinéraire sont gardés sur ce téléphone pour être proposés à nouveau.'),
+    clearBtn,
+  );
+
+  view.append(discord, guide, data);
 }
 
 // ---------- Hors-ligne, retour Android ----------
