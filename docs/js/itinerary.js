@@ -12,7 +12,7 @@
 //   from, to  : { net, stop } pour préremplir (ex. bouton « Y aller » d'une fiche arrêt)
 
 import { loadNetworks, loadFile, normalize } from './data.js';
-import { buildGraph, plan, nearbyStops, distanceM, walkMinutes, fmtTime, TRANSFER_RADIUS_M } from './raptor.js';
+import { buildGraph, plan, nearbyStops, distanceM, walkMinutes, fmtTime, TRANSFER_RADIUS_M, transferChecks } from './raptor.js';
 import { geocode } from './geocode.js';
 import { getSetting, setSetting } from './db.js';
 import { startGuidance, whenStyleReady } from './guidance.js';
@@ -25,6 +25,14 @@ const ICON = { 0: '🚊', 1: '🚇', 2: '🚆', 3: '🚌', 4: '⛴️', 5: '🚋
 const LAYERS = ['itin-walk', 'itin-casing', 'itin-line', 'itin-inner', 'itin-labels', 'itin-points', 'itin-ends', 'itin-target', 'itin-me-acc', 'itin-me'];
 const SOURCES = ['itin-lines', 'itin-points', 'itin-target', 'itin-me'];
 const SORTS = [['dep', 'Départ'], ['dur', 'Plus rapide'], ['transfers', 'Moins de changements'], ['walk', 'Moins de marche']];
+
+// Libellé d'une correspondance (voir transferChecks)
+export function transferLabel(tc) {
+  const m = Math.max(0, tc.margin);
+  if (tc.level === 'ok') return `Correspondance assurée · ${m} min d'attente`;
+  if (tc.level === 'warn') return `Correspondance serrée · ${m} min`;
+  return m > 0 ? `Correspondance risquée · ${m} min` : 'Correspondance risquée';
+}
 
 // ---------------------------------------------------------------- petits utilitaires DOM
 
@@ -523,6 +531,13 @@ class ItineraryView {
       const walked = walkDist(j);
       const tags = [];
       if (journeys.length > 1 && j.arrMin - j.depMin === fastest && journeys.some((o) => o.arrMin - o.depMin > fastest)) tags.push(h('span', { class: 'itin-tag' }, 'Le plus rapide'));
+      // correspondance la plus fragile du trajet (protection des derniers départs)
+      const weak = transferChecks(this.graph, j, this.day, (l) => l.lateBy || 0)
+        .sort((a, b) => (a.level === 'risk' ? 0 : a.level === 'warn' ? 1 : 2) - (b.level === 'risk' ? 0 : b.level === 'warn' ? 1 : 2) || b.last - a.last)[0];
+      if (weak && weak.level !== 'ok') {
+        tags.push(h('span', { class: `itin-tag itin-tag-tr-${weak.last ? 'risk' : weak.level}` },
+          weak.last ? '⚠ Dernier départ : correspondance risquée' : weak.level === 'risk' ? 'Correspondance risquée' : 'Correspondance serrée'));
+      }
       if (j.lateBy != null) tags.push(h('span', { class: 'itin-tag itin-tag-late' }, j.lateBy >= 1 ? `Votre bus · retard ${Math.round(j.lateBy)} min${j.lateLive ? ' (temps réel)' : ''}` : 'Votre bus · temps réel'));
       if (soon != null) tags.push(h('span', { class: 'itin-tag itin-tag-soon' }, soon === 0 ? 'Maintenant' : `Dans ${soon} min`));
       if (j.legs.some((l) => this.alertsFor(l).length)) tags.push(h('span', { class: 'itin-tag itin-tag-traffic' }, '⚠ Info trafic'));
@@ -600,22 +615,24 @@ class ItineraryView {
     const row = (cls, time, dot, ...content) => h('li', { class: `itin-tl ${cls}` },
       h('span', { class: 'itin-tl-time' }, time), h('span', { class: 'itin-tl-dot', 'aria-hidden': 'true' }, dot), h('div', { class: 'itin-tl-main' }, ...content));
     const steps = [row('itin-tl-end', fmtTime(j.depMin), null, h('strong', {}, fromLabel))];
+    const checks = transferChecks(g, j, this.day, (l) => l.lateBy || 0);
     j.legs.forEach((l, k) => {
       if (l.mode === 'walk') {
-        const dest = l.to == null ? toLabel : stopName(l.to);
+        const dest = l.to == null ? toLabel : l.to === l.from ? `l'autre quai de ${stopName(l.to)}` : stopName(l.to);
         steps.push(row('itin-tl-walk', '', walkIcon('itin-walk-chip'),
           h('span', {}, h('strong', {}, `${walkMinutes(l.dist)} min à pied`), h('span', { class: 'itin-muted' }, ` · ${distLabel(l.dist * 1.25)}`)),
           h('small', {}, `jusqu'à ${dest}`)));
         return;
       }
-      // battement de correspondance (attente réelle, marche déduite) : vert ≥ 5 min, orange 2-4, rouge < 2
-      let prevRide = -1;
-      for (let m = k - 1; m >= 0; m--) if (j.legs[m].mode === 'transit') { prevRide = m; break; }
-      if (prevRide >= 0) {
-        const walking = j.legs.slice(prevRide + 1, k).reduce((acc, w) => acc + walkMinutes(w.dist), 0);
-        const w = l.dep - j.legs[prevRide].arr - walking;
-        const cls = w >= 5 ? 'ok' : w >= 2 ? 'warn' : 'risk';
-        steps.push(row('itin-tl-wait', '', '⏱', h('span', { class: `itin-wait itin-wait-${cls}` }, w <= 0 ? 'Correspondance serrée' : `${w} min d'attente`)));
+      // correspondance intelligente : battement (attente réelle, marche déduite) vert ≥ 5 min, orange 2-4,
+      // rouge < 2, et repli si on la rate (prochain départ, ou alerte « dernier départ »)
+      const tc = checks.find((c) => c.k === k);
+      if (tc) {
+        steps.push(row('itin-tl-wait', '', '⏱',
+          h('span', { class: `itin-wait itin-wait-${tc.level}` }, transferLabel(tc)),
+          tc.last
+            ? h('small', { class: tc.level === 'ok' ? 'itin-muted' : 'itin-wait-note-risk' }, `Dernier départ de la ligne ${l.route.short_name || ''} aujourd'hui : pas de repli si vous le manquez.`)
+            : tc.level !== 'ok' && tc.alt != null ? h('small', { class: 'itin-muted' }, `Si vous le manquez : prochain départ à ${fmtTime(tc.alt)}.`) : null));
       }
       const inner = l.stops.slice(1, -1);
       const shut = inner.filter((st) => st.closed).length;

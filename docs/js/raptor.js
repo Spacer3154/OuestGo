@@ -26,6 +26,15 @@ export function distanceM(lat1, lon1, lat2, lon2) {
   return 2 * r * Math.asin(Math.sqrt(a));
 }
 
+// Correspondance au même arrêt regroupé : marche entre quais (tram ↔ bus…) au-delà de cette distance
+export const PLATFORM_WALK_MIN_M = 40;
+// Position d'un arrêt pour une ligne : le quai réel s'il est connu, sinon l'arrêt regroupé.
+const platformDist = (graph, s, a, b) => {
+  const st = graph.stops[s];
+  const pa = a || st;
+  const pb = b || st;
+  return pa === pb ? 0 : distanceM(pa.lat, pa.lon, pb.lat, pb.lon);
+};
 export const walkMinutes = (m) => Math.max(1, Math.ceil((m * WALK_DETOUR) / WALK_SPEED_M_PER_MIN));
 
 // Index spatial grossier (cellules de ~500 m) pour trouver les arrêts proches.
@@ -202,6 +211,7 @@ export function route(graph, q, days = null) {
   const ready = [new Float64Array(n).fill(INF)];      // heure à partir de laquelle on peut monter
   const arr = [new Float64Array(n).fill(INF)];
   const labels = [new Array(n)];
+  const at = [new Array(n).fill(null)];              // quai où l'on se trouve à l'arrêt (null = arrêt regroupé)
   let marked = new Set();
   for (const o of q.origins) {
     const t = q.depMin + o.walk;
@@ -229,6 +239,7 @@ export function route(graph, q, days = null) {
     ready.push(new Float64Array(ready[k - 1]));
     arr.push(new Float64Array(arr[k - 1]));
     labels.push(new Array(n));
+    at.push(at[k - 1].slice());
     // instances à parcourir, depuis la première position marquée
     const queue = new Map();
     for (const s of marked) {
@@ -257,10 +268,16 @@ export function route(graph, q, days = null) {
             ready[k][s] = t + MIN_TRANSFER_MIN;
             best[s] = t;
             labels[k][s] = { type: 'ride', ii, trip, boardPos, alightPos: pos };
+            at[k][s] = p.platforms?.get(pos) || null;
             newly.add(s);
           }
         }
-        const r = ready[k - 1][s];
+        let r = ready[k - 1][s];
+        // changer de quai au même arrêt (descente du bus, montée dans le tram…) prend le temps de marcher
+        if (r < INF && (at[k - 1][s] || p.platforms)) {
+          const d = platformDist(graph, s, at[k - 1][s], p.platforms?.get(pos));
+          if (d > PLATFORM_WALK_MIN_M) r += walkMinutes(d);
+        }
         if (r < INF && !p.noBoard.has(pos)) {
           const curT = trip >= 0 ? x.start[trip] + p.offsets[x.prof[trip]][pos] : INF;
           if (r <= curT) {
@@ -287,6 +304,7 @@ export function route(graph, q, days = null) {
           ready[k][j] = t;
           best[j] = t;
           labels[k][j] = { type: 'walk', from: s, walk: w, dist: d };
+          at[k][j] = null;
           newly.add(j);
         }
       }
@@ -331,6 +349,19 @@ function reconstruct(graph, inst, labels, arr, k, target, q) {
     if (lab?.type === 'access') break;
   }
   legs.reverse();
+  // correspondance au même arrêt regroupé mais sur un autre quai : étape à pied entre les deux quais
+  for (let i = legs.length - 1; i > 0; i--) {
+    const a = legs[i - 1];
+    const b = legs[i];
+    if (a.mode !== 'transit' || b.mode !== 'transit' || a.to !== b.from) continue;
+    const pa = a.stops[a.stops.length - 1].plat;
+    const pb = b.stops[0].plat;
+    const d = pa || pb ? platformDist(graph, a.to, pa, pb) : 0;
+    if (d > PLATFORM_WALK_MIN_M) {
+      const minutes = walkMinutes(d);
+      legs.splice(i, 0, { mode: 'walk', from: a.to, to: b.from, dep: a.arr, arr: a.arr + minutes, minutes, dist: Math.round(d * WALK_DETOUR) });
+    }
+  }
   const first = legs.find((l) => l.mode === 'transit');
   const access = q.origins.find((o) => o.stop === s);
   const out = [];
@@ -402,4 +433,51 @@ export function plan(graph, q, count = 5) {
   }
   out.sort((a, b) => a.arrMin - b.arrMin || a.transfers - b.transfers);
   return out.slice(0, count).sort((a, b) => a.depMin - b.depMin || a.arrMin - b.arrMin);
+}
+
+// ---------------------------------------------------------------- correspondances intelligentes
+
+/**
+ * Prochain départ de la même ligne au même arrêt après `leg` (même jour de service), en minutes,
+ * ou null s'il n'y en a plus : la course de `leg` est alors le dernier départ.
+ */
+export function nextDepartureAfter(graph, leg, day) {
+  const iso = isoDate(day);
+  let best = null;
+  for (const [pi, pos] of graph.stops[leg.from].patterns) {
+    const p = graph.patterns[pi];
+    if (p.route.id !== leg.route.id || p.noBoard.has(pos)) continue;
+    const active = new Set(p.tt.dates?.[iso] || []);
+    for (const [t0, s, pr] of p.trips) {
+      if (!active.has(s)) continue;
+      const t = t0 + p.offsets[pr][pos];
+      if (t > leg.dep + 0.5 && (best == null || t < best)) best = t;
+    }
+  }
+  return best;
+}
+
+/**
+ * Battement de chaque correspondance d'un trajet : attente réelle à l'arrêt, marche déduite.
+ * delays(leg) (facultatif) : retard connu d'un tronçon en minutes (temps réel / mesuré au GPS).
+ * -> [{ k (index du tronçon suivant), prev, next, walk, margin, level ('ok' ≥ 5 min, 'warn' 2-4, 'risk' < 2),
+ *       last (dernier départ de la ligne), alt (prochain départ suivant, minutes ou null) }]
+ */
+export function transferChecks(graph, j, day, delays = null) {
+  const out = [];
+  const d = (l) => (delays ? delays(l) || 0 : 0);
+  let prev = -1;
+  j.legs.forEach((l, k) => {
+    if (l.mode !== 'transit') return;
+    if (prev >= 0) {
+      const a = j.legs[prev];
+      const walk = j.legs.slice(prev + 1, k).reduce((n, w) => n + walkMinutes(w.dist), 0);
+      const margin = Math.floor(l.dep + d(l) - (a.arr + d(a)) - walk);
+      const level = margin >= 5 ? 'ok' : margin >= 2 ? 'warn' : 'risk';
+      const alt = nextDepartureAfter(graph, l, day);
+      out.push({ k, prev: a, next: l, walk, margin, level, last: alt == null, alt });
+    }
+    prev = k;
+  });
+  return out;
 }

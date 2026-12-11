@@ -13,7 +13,7 @@
 //        from / to (lieux { lat, lon, label }), map (MapLibre, optionnel), ui ({ h, badge, ICON, MODE }),
 //        onExit(), onReplan({ lat, lon }).
 
-import { distanceM, walkMinutes, fmtTime } from './raptor.js';
+import { distanceM, walkMinutes, fmtTime, nextDepartureAfter } from './raptor.js';
 import { getSetting, setSetting } from './db.js';
 import { setPresence, clearPresence } from './presence.js';
 import { backgroundSupported, startBackground, updateBackground, nativeAlert, nativeSilence, stopBackground, setPip } from './background.js';
@@ -253,7 +253,7 @@ class Guidance {
       this.watchId = navigator.geolocation.watchPosition(
         (pos) => this.onFix({ lat: pos.coords.latitude, lon: pos.coords.longitude, accuracy: pos.coords.accuracy || 50, heading: pos.coords.heading, at: Date.now() }),
         (err) => { this.gpsError = err.code === 1 ? 'denied' : 'unavailable'; this.update(); },
-        { enableHighAccuracy: true, maximumAge: 5000, timeout: 30000 },
+        { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 }, // positions fraîches, au rythme du GPS
       );
     } else { this.gpsError = 'unavailable'; this.update(); }
   }
@@ -378,9 +378,10 @@ class Guidance {
     // cap : celui du GPS en mouvement, sinon le sens du déplacement depuis la position précédente
     if (Number.isFinite(f.heading) && f.heading >= 0) this.heading = f.heading;
     else if (old) {
+      // le point suit chaque relevé (au moins 2 m) ; le cap seulement sur un vrai déplacement
       const d = distanceM(old.lat, old.lon, f.lat, f.lon);
-      if (d >= Math.max(5, Math.min((f.accuracy || 0) * 0.5, 15))) this.heading = bearing(old, f);
-      else f = { ...f, lat: old.lat, lon: old.lon }; // simple tremblement du GPS : le point ne bouge pas
+      if (d >= Math.max(4, Math.min((f.accuracy || 0) * 0.3, 8))) this.heading = bearing(old, f);
+      if (d < 2) f = { ...f, lat: old.lat, lon: old.lon }; // simple tremblement du GPS
     }
     this.fix = f;
     this.gpsError = null;
@@ -499,6 +500,23 @@ class Guidance {
   etaAt(k) {
     const s = this.step;
     return Math.round(Math.max(this.nowMin(), s.pts[k].time + this.rideDelay()));
+  }
+
+  // Correspondance suivante, recalculée en direct : arrivée estimée du véhicule en cours (GPS / temps réel),
+  // marche jusqu'au quai suivant et départ (avec son retard connu) du véhicule suivant.
+  transferAhead() {
+    const s = this.step;
+    if (s.kind !== 'ride') return null;
+    const legs = this.journey.legs;
+    const k = legs.indexOf(s.leg);
+    const n = legs.findIndex((l, i) => i > k && l.mode === 'transit');
+    if (k < 0 || n < 0) return null;
+    const next = legs[n];
+    const walk = legs.slice(k + 1, n).reduce((m, w) => m + walkMinutes(w.dist), 0);
+    const margin = Math.floor(this.dep(next) - this.etaAt(s.pts.length - 1) - walk);
+    const level = margin >= 5 ? 'ok' : margin >= 2 ? 'warn' : 'risk';
+    if (next.altDep === undefined) next.altDep = nextDepartureAfter(this.graph, next, this.day);
+    return { next, walk, margin, level, alt: next.altDep };
   }
 
   stopRadius(gps) { return Math.min(AT_STOP_MAX_M, Math.max(AT_STOP_M, (gps?.accuracy || 0) * 0.6)); }
@@ -695,7 +713,7 @@ class Guidance {
     const hdg = this.heading ?? -1;
     cancelAnimationFrame(this.meAnim);
     const t0 = performance.now();
-    const dur = from === to || distanceM(from.lat, from.lon, to.lat, to.lon) > 500 ? 0 : 900;
+    const dur = from === to || distanceM(from.lat, from.lon, to.lat, to.lon) > 500 ? 0 : 700;
     const frame = (now) => {
       if (this.stopped) return;
       const k = dur ? Math.min(1, (now - t0) / dur) : 1;
@@ -716,7 +734,7 @@ class Guidance {
     const f = this.fix;
     if (!map || !f || this.follow === 'free') return;
     const center = [f.lon, f.lat];
-    const opts = { center, duration: jump ? 0 : 900, easing: (t) => t };
+    const opts = { center, duration: jump ? 0 : 700, easing: (t) => t };
     if (this.follow === 'nav') {
       const hdg = this.navHeading();
       const hgt = map.getContainer().clientHeight || 400;
@@ -940,6 +958,19 @@ class Guidance {
       else m.lines.push(`Arrivée prévue ${fmtTime(s.leg.arr)}`);
       if (!gps) m.lines.push('Position estimée d\'après les horaires.');
       else if (this.offLine) m.lines.push('Position éloignée de la ligne : avancement estimé.');
+      const tr = this.transferAhead();
+      if (tr) {
+        const lab = `${this.ui.badge(tr.next.route).textContent} à ${fmtTime(this.dep(tr.next))}`;
+        const txt = tr.margin < 0 ? `Correspondance compromise : ${lab}`
+          : tr.level === 'ok' ? `Correspondance assurée : ${lab}, ${tr.margin} min d'attente`
+            : `Correspondance ${tr.level === 'warn' ? 'serrée' : 'risquée'} : ${lab}, ${tr.margin} min`;
+        m.lines.push([this.h('span', { class: `itin-wait itin-wait-${tr.level}` }, txt)]);
+        if (tr.margin < 0) {
+          m.lines.push(tr.alt != null ? `Prochain départ à ${fmtTime(tr.alt)}, ou recalculez.` : 'C\'était le dernier départ : recalculez un trajet.');
+          m.action = 'replan';
+          this.alert(`transfer-${this.i}`, `Attention, la correspondance avec ${this.lineName(tr.next)} est compromise.`, { strong: tr.alt == null });
+        }
+      }
       if (here) {
         m.tone = 'alert';
         this.alert(`alight-${this.i}`, `Descendez ici : ${s.target.name}.`, { strong: true });
