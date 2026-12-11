@@ -51,6 +51,31 @@ public class BackgroundGuidancePlugin extends Plugin implements GuidanceService.
     private String pendingSpeech;
     private ToneGenerator tone;
 
+    /** Suivi natif : prend le relais de la notification quand le JavaScript de la WebView est gelé. */
+    private final GuidanceTracker tracker = new GuidanceTracker(new GuidanceTracker.Out() {
+        @Override
+        public void alert(String text, boolean strong, boolean speak) {
+            vibrate(strong);
+            if (strong) beep(3);
+            if (speak && text != null && !text.isEmpty()) BackgroundGuidancePlugin.this.speak(text, strong ? 1400 : 0);
+        }
+
+        @Override
+        public void state(JSONObject st) {
+            notifyListeners("state", jso(st), true);
+        }
+    });
+    private static final long TICK_MS = 5000;
+    private final Runnable ticker = new Runnable() {
+        @Override
+        public void run() {
+            main.removeCallbacks(this);
+            if (!GuidanceService.running && GuidanceService.instance == null) return;
+            driveNative();
+            main.postDelayed(this, TICK_MS);
+        }
+    };
+
     // ---------------------------------------------------------------- service
 
     @PluginMethod
@@ -114,6 +139,7 @@ public class BackgroundGuidancePlugin extends Plugin implements GuidanceService.
         final String title = call.getString("title");
         final String text = call.getString("text");
         final GuidanceService.Look look = new GuidanceService.Look();
+        final JSONObject sync = call.getData().optJSONObject("sync");
         try {
             JSObject d = call.getData();
             if (d.has("icon")) look.icon = d.getString("icon");
@@ -136,13 +162,47 @@ public class BackgroundGuidancePlugin extends Plugin implements GuidanceService.
             Log.w(TAG, "Notification de guidage", e);
         }
         main.post(() -> {
+            // JavaScript réveillé mais en retard sur le suivi natif : il reçoit l'état natif, sa notification est ignorée
+            if (sync != null && !tracker.sync(sync)) {
+                notifyListeners("state", jso(tracker.stateJson()), true);
+                return;
+            }
             GuidanceService s = GuidanceService.instance;
             if (s != null) s.setText(title, text, look);
         });
         call.resolve();
     }
 
-    private static int color(String hex, int def) {
+    /** Plan du trajet pour le suivi natif (étapes, arrêts, horaires, barre de progression). */
+    @PluginMethod
+    public void setPlan(PluginCall call) {
+        final JSONObject plan = call.getData();
+        main.post(() -> {
+            tracker.setPlan(plan);
+            main.removeCallbacks(ticker);
+            main.postDelayed(ticker, TICK_MS);
+        });
+        call.resolve();
+    }
+
+    /** Suivi natif quand le JavaScript se tait : étapes, alertes et notification (fil principal). */
+    private void driveNative() {
+        if (!tracker.driving()) return;
+        tracker.advance();
+        GuidanceTracker.Notif n = tracker.render();
+        GuidanceService s = GuidanceService.instance;
+        if (s != null) s.setText(n.title, n.text, n.look);
+    }
+
+    private static JSObject jso(JSONObject o) {
+        try {
+            return JSObject.fromJSONObject(o);
+        } catch (Exception e) {
+            return new JSObject();
+        }
+    }
+
+    static int color(String hex, int def) {
         if (hex == null || hex.isEmpty()) return def;
         try {
             return Color.parseColor(hex.startsWith("#") ? hex : "#" + hex);
@@ -187,6 +247,8 @@ public class BackgroundGuidancePlugin extends Plugin implements GuidanceService.
     }
 
     private void stopService() {
+        main.removeCallbacks(ticker);
+        main.post(tracker::clear);
         if (GuidanceService.sink == this) GuidanceService.sink = null;
         Context ctx = getContext();
         ctx.stopService(new Intent(ctx, GuidanceService.class));
@@ -201,6 +263,9 @@ public class BackgroundGuidancePlugin extends Plugin implements GuidanceService.
         if (l.hasBearing() && l.hasSpeed() && l.getSpeed() > 0.5f) f.put("heading", l.getBearing());
         f.put("at", l.getTime());
         notifyListeners("location", f);
+        // appelé sur le fil principal (écouteur du service)
+        tracker.onLocation(l);
+        driveNative();
     }
 
     @Override
@@ -216,7 +281,10 @@ public class BackgroundGuidancePlugin extends Plugin implements GuidanceService.
         final boolean strong = Boolean.TRUE.equals(call.getBoolean("strong", false));
         final boolean speak = Boolean.TRUE.equals(call.getBoolean("speak", false));
         final boolean vibrate = Boolean.TRUE.equals(call.getBoolean("vibrate", true));
+        final String key = call.getString("key");
         main.post(() -> {
+            // alerte déjà donnée par le suivi natif (ou par le JavaScript avant son gel)
+            if (key != null && !tracker.alerted.add(key)) return;
             if (vibrate) vibrate(strong);
             if (strong) beep(3);
             if (speak && text != null && !text.isEmpty()) speak(text, strong ? 1400 : 0);

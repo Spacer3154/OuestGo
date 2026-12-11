@@ -23,7 +23,7 @@ export const backgroundSupported = () => !!getPlugin();
  * onStop() est appelé quand l'utilisateur touche « Arrêter » dans la notification.
  * Renvoie { ok: true } ou { ok: false, reason: 'denied' | 'unavailable' | 'unsupported' }.
  */
-export async function startBackground({ title, text, onFix, onStop, onPip }) {
+export async function startBackground({ title, text, onFix, onStop, onPip, onState }) {
   const p = getPlugin();
   if (!p) return { ok: false, reason: 'unsupported' };
   const handles = [];
@@ -31,6 +31,8 @@ export async function startBackground({ title, text, onFix, onStop, onPip }) {
     handles.push(await p.addListener('location', (f) => onFix?.(f)));
     handles.push(await p.addListener('stopRequested', () => onStop?.()));
     handles.push(await p.addListener('pip', (e) => onPip?.(!!e?.active)));
+    // état du suivi natif, quand il a fait avancer le guidage pendant que la WebView était gelée
+    handles.push(await p.addListener('state', (st) => onState?.(st)));
     const r = await p.start({ title, text });
     if (!r?.started) throw Object.assign(new Error('non démarré'), { reason: r?.reason || 'unavailable' });
     return { ok: true, handles };
@@ -44,9 +46,18 @@ export async function startBackground({ title, text, onFix, onStop, onPip }) {
 /**
  * Notification de guidage façon navigation. look (facultatif) : { icon (émoji), badge, badgeColor, badgeText,
  * chip (texte court de la barre d'état), progress (0..1 sur le trajet), segments [{ len (0..1), color }] }.
+ * sync : état du guidage pour le suivi natif { i, progress, alighted, manual, voice, delays[], gpsDelay }.
  */
-export function updateBackground(title, text, look = {}) {
-  getPlugin()?.update({ title, text, ...look }).catch(() => {});
+export function updateBackground(title, text, look = {}, sync = null) {
+  getPlugin()?.update({ title, text, ...look, ...(sync ? { sync } : {}) }).catch(() => {});
+}
+
+/**
+ * Plan du trajet pour le suivi natif, qui fait vivre la notification (étapes, arrêts restants, alertes)
+ * quand Android gèle le JavaScript de l'app en arrière-plan.
+ */
+export function setNativePlan(plan) {
+  getPlugin()?.setPlan(plan).catch(() => {});
 }
 
 /** Fenêtre flottante (Picture-in-Picture) en quittant l'app pendant le guidage. */
@@ -55,8 +66,8 @@ export function setPip(enabled) {
 }
 
 /** Alerte native (vibration, bip si strong, voix si speak). */
-export function nativeAlert({ text, strong = false, speak = false }) {
-  getPlugin()?.alert({ text, strong, speak }).catch(() => {});
+export function nativeAlert({ text, strong = false, speak = false, vibrate = true, key }) {
+  getPlugin()?.alert({ text, strong, speak, vibrate, ...(key ? { key } : {}) }).catch(() => {});
 }
 
 /** Coupe la voix en cours. */
