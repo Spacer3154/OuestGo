@@ -176,9 +176,10 @@ function ignName(a) {
   return s && num ? `${s} (${num})` : s || num;
 }
 
-async function ignRoute(from, to, { optimization = 'fastest', resource = 'bdtopo-osrm', noMotorway = false, avoid = {} } = {}, signal) {
+async function ignRoute(from, to, { optimization = 'fastest', resource = 'bdtopo-osrm', noMotorway = false, avoid = {}, vias = [] } = {}, signal) {
   const p = new URLSearchParams({
     resource, profile: 'car', optimization, start: ll(from), end: ll(to),
+    ...(vias.length ? { intermediates: vias.map(ll).join('|') } : {}),
     geometryFormat: 'geojson', getSteps: 'true', getBbox: 'false', distanceUnit: 'meter', timeUnit: 'second',
   });
   // Géoplateforme : pas de contrainte « péage » ; éviter les autoroutes évite aussi les péages
@@ -204,9 +205,9 @@ async function ignRoute(from, to, { optimization = 'fastest', resource = 'bdtopo
   return { source: 'ign', coords, distM: +r.distance, durS: +r.duration, steps, tollKnown: false, ferryKnown: false };
 }
 
-async function osrmRoutes(from, to, signal, avoid = {}) {
+async function osrmRoutes(from, to, signal, avoid = {}, vias = []) {
   const ex = ['toll', 'motorway', 'ferry'].filter((k) => avoid[k]);
-  const url = `${OSRM}${ll(from)};${ll(to)}?alternatives=3&steps=true&overview=full&geometries=geojson&annotations=maxspeed${ex.length ? `&exclude=${ex.join(',')}` : ''}`;
+  const url = `${OSRM}${[from, ...vias, to].map(ll).join(';')}?alternatives=${vias.length ? 'false' : '3'}&steps=true&overview=full&geometries=geojson&annotations=maxspeed${ex.length ? `&exclude=${ex.join(',')}` : ''}`;
   const r = await fetchJson(url, signal);
   if (r?.code !== 'Ok' || !r.routes?.length) throw new Error(`OSRM : ${r?.code || 'pas de tracé'}`);
   return r.routes.map((rt) => {
@@ -420,11 +421,11 @@ export function prepare(raw, when, { young = false } = {}) {
 }
 
 /** Un seul itinéraire, le plus rapide (recalcul pendant le guidage). */
-export async function fastestRoute(from, to, when = new Date(), signal, avoid = {}) {
+export async function fastestRoute(from, to, when = new Date(), signal, avoid = {}, vias = []) {
   const young = !!avoid.young;
   const tries = [
-    () => osrmRoutes(from, to, signal, avoid).then((l) => l.find((r) => respects(prepareQuick(r), avoid)) || Promise.reject(new Error('options'))),
-    () => ignRoute(from, to, { avoid }, signal),
+    () => osrmRoutes(from, to, signal, avoid, vias).then((l) => l.find((r) => respects(prepareQuick(r), avoid)) || Promise.reject(new Error('options'))),
+    () => ignRoute(from, to, { avoid, vias }, signal),
   ];
   let last;
   for (const t of tries) {
@@ -443,16 +444,16 @@ export function respects(r, avoid = {}) {
   return true;
 }
 
-export async function planCar({ from, to, when = new Date(), car = null, prices = null, passengers = 1, avoid = {}, signal } = {}) {
+export async function planCar({ from, to, when = new Date(), car = null, prices = null, passengers = 1, avoid = {}, vias = [], signal } = {}) {
   await loadRoadModules();
   const errors = [];
   const noMw = avoid.motorway || avoid.toll;
   const tasks = [
-    ['osm', osrmRoutes(from, to, signal, avoid)],
-    ['fastest', ignRoute(from, to, { avoid }, signal)],
+    ['osm', osrmRoutes(from, to, signal, avoid, vias)],
+    ['fastest', ignRoute(from, to, { avoid, vias }, signal)],
     // sans autoroute : variante utile seulement si les autoroutes ne sont pas déjà évitées
-    ['nomotorway', noMw ? Promise.reject(new Error('déjà sans autoroute')) : ignRoute(from, to, { noMotorway: true, avoid }, signal)],
-    ['shortest', ignRoute(from, to, { optimization: 'shortest', resource: 'bdtopo-valhalla', avoid }, signal)],
+    ['nomotorway', noMw ? Promise.reject(new Error('déjà sans autoroute')) : ignRoute(from, to, { noMotorway: true, avoid, vias }, signal)],
+    ['shortest', ignRoute(from, to, { optimization: 'shortest', resource: 'bdtopo-valhalla', avoid, vias }, signal)],
   ];
   const settled = await Promise.allSettled(tasks.map(([, p]) => p));
   const byKind = {};
@@ -537,4 +538,23 @@ export function viaLabel(route, n = 3) {
     km.set(key, (km.get(key) || 0) + s.distM);
   }
   return [...km.entries()].filter(([, m]) => m > 1500).sort((a, b) => b[1] - a[1]).slice(0, n).map(([k]) => k).join(', ');
+}
+
+/**
+ * Point où poser la bulle de durée d'un itinéraire : le plus éloigné des autres tracés,
+ * entre 15 % et 85 % du trajet (là où les variantes se séparent).
+ */
+export function labelPoint(route, others) {
+  const pts = sample(route.coords, route.cum, 40).slice(6, 35);
+  if (!others.length) return pts[Math.floor(pts.length / 2)];
+  const ref = others.map((o) => sample(o.coords, o.cum || cumulative(o.coords), 120));
+  let best = pts[Math.floor(pts.length / 2)];
+  let bd = -1;
+  for (const p of pts) {
+    let d = Infinity;
+    for (const r of ref) for (let k = 1; k < r.length; k++) d = Math.min(d, project(p, r[k - 1], r[k]).d);
+    if (!ref.length) d = 0;
+    if (d > bd + 1) { bd = d; best = p; }
+  }
+  return best;
 }

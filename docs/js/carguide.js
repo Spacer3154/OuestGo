@@ -48,6 +48,7 @@ class CarGuidance {
     this.alerted = new Set();
     this.follow = true;
     this.startedAt = Date.now();
+    this.viasLeft = [...(o.vias || [])]; // étapes pas encore atteintes (gardées lors des recalculs)
     this.setRoute(o.route, { initial: true });
   }
 
@@ -197,6 +198,11 @@ class CarGuidance {
     this.updatePace();
     if (this.offCount >= 3 && !this.rerouting) this.reroute('off');
     if (this.total - this.along < ARRIVE_M || dist(p, [this.to.lon, this.to.lat]) < ARRIVE_M) this.arrive();
+    const via = this.viasLeft[0];
+    if (via && dist(p, [via.lon, via.lat]) < 80) {
+      this.viasLeft.shift();
+      this.say(`Étape atteinte${via.label && via.label !== 'Point sur la carte' ? ` : ${via.label}` : ''}.`, { key: `via-${via.lat},${via.lon}` });
+    }
     this.checkSpeed();
     driveHooks('position', { lat: f.lat, lon: f.lon, speed: Number.isFinite(f.speed) ? f.speed : null, heading: this.heading, accuracy: f.accuracy, progressM: this.along });
     this.announce();
@@ -255,7 +261,7 @@ class CarGuidance {
     this.update();
     this.abort = new AbortController();
     try {
-      const r = await fastestRoute({ lat: this.fix.lat, lon: this.fix.lon }, this.to, new Date(), this.abort.signal, this.options || {});
+      const r = await fastestRoute({ lat: this.fix.lat, lon: this.fix.lon }, this.to, new Date(), this.abort.signal, this.options || {}, this.viasLeft);
       if (this.stopped) return;
       await this.addEvents(r);
       this.alerted.clear();
@@ -285,7 +291,7 @@ class CarGuidance {
   async periodicCheck() {
     if (this.stopped || !this.fix || this.rerouting || this.total - this.along < 3000) return;
     try {
-      const alt = await fastestRoute({ lat: this.fix.lat, lon: this.fix.lon }, this.to, new Date(), undefined, this.options || {});
+      const alt = await fastestRoute({ lat: this.fix.lat, lon: this.fix.lon }, this.to, new Date(), undefined, this.options || {}, this.viasLeft);
       await this.addEvents(alt);
       if (this.stopped || this.rerouting) return;
       // événements sur notre tracé restant
