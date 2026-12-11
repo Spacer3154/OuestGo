@@ -332,6 +332,9 @@ html.pip .guide-mapbtns { display: none; }
   .guide-tagname { color: #fff; }
   .itin-tag-late { background: #451a03; color: #fde68a; }
 }
+/* 0.2.24 : heures recalculées en direct pendant le trajet */
+.siv-time.siv-live { color: #86efac; }
+.siv-time.siv-late { color: #fcd34d; }
 
 /* empreinte carbone (ADEME) */
 .itin-co2 { color: #166534; font-size: .85rem; margin-top: 2px; }
