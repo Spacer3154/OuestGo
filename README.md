@@ -70,6 +70,7 @@ Grâce aux agrégats régionaux publiés sur `transport.data.gouv.fr` (Bretagne,
 ### 📱 Écosystème Android, Vie Privée & Social
 - **Carnet d'adresses & Historique prédictif :** Stockage 100 % local (`IndexedDB`) avec raccourcis *Maison / Travail / Gare*, mise en cache hors-ligne automatique et export/import JSON.
 - **Contrôle Audio Universel (`MediaSession`) :** Mini-contrôleur intégré à la carte compatible avec **Spotify**, **BitChord**, **YouTube Music**, **Deezer**, **Tidal**, **Apple Music** et **Napster**, avec baisse automatique du volume à l'approche de l'arrêt de descente et raccourcis vers des playlists adaptées à la durée du trajet.
+- **Android Auto :** Carte et guidage sur l'écran de la voiture : consignes voiture flèche par flèche avec l'heure d'arrivée, zones de contrôle et incidents de trafic signalés à l'approche, ou prochain arrêt et descente pour un trajet en transports. WestGo n'étant pas sur le Play Store, il faut activer « Sources inconnues » dans les paramètres développeur d'Android Auto (voir `DEVELOPPEMENT.md`).
 - **Discord Rich Presence (RPC) :**
   - *Mode Complet :* `WestGo • Est dans un Alstom Citadis 302 • Tram A → Porte de Gouesnou`
   - *Mode Discret :* `WestGo • Navigue sur le réseau Bibus` (bascule automatique près du domicile).
