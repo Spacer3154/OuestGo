@@ -468,14 +468,18 @@ def fetch_csv_radars() -> list[dict]:
     res.sort(key=lambda r: r.get("last_modified") or "", reverse=True)
     if not res:
         return []
-    raw = http_get(res[0]["url"], timeout=90).decode("utf-8-sig", "replace")
+    data = http_get(res[0]["url"], timeout=90)
+    try:
+        raw = data.decode("utf-8-sig")
+    except UnicodeDecodeError:  # fichier en Windows-1252 (« Num\xe9ro de radar »)
+        raw = data.decode("cp1252", "replace")
     sep = ";" if raw.count(";") > raw.count(",") else ","
     out = []
     for row in csv.DictReader(io.StringIO(raw), delimiter=sep):
         r = {strip_accents(k or "").lower().strip(): (v or "").strip() for k, v in row.items()}
         get = lambda *keys: next((r[k] for k in r for key in keys if key in k and r[k]), "")  # noqa: E731
         lat, lon = fnum(get("latitude")), fnum(get("longitude"))
-        rid = get("numero", "id")
+        rid = get("numero", "num", "id")
         if lat is None or lon is None or not rid:
             continue
         out.append({"id": rid, "code": get("type").upper(), "speed": int(fnum(get("vma", "vitesse")) or 0) or None,
@@ -484,16 +488,23 @@ def fetch_csv_radars() -> list[dict]:
 
 
 def fetch_osm() -> dict:
-    q = ('[out:json][timeout:180];area["ISO3166-1"="FR"][admin_level=2]->.fr;'
-         '(node["highway"="speed_camera"](area.fr);relation["type"="enforcement"](area.fr););'
+    # bbox de la France métropolitaine plutôt qu'une zone administrative (bien plus léger pour Overpass)
+    bb = "41.3,-5.3,51.2,9.7"
+    q = (f'[out:json][timeout:180][maxsize:536870912];'
+         f'(node["highway"="speed_camera"]({bb});relation["type"="enforcement"]({bb}););'
          'out body qt;>;out skel qt;')
     last = None
     for url in OVERPASS_URLS:
         try:
-            els = json.loads(http_get(url, data=urllib.parse.urlencode({"data": q}).encode(), timeout=240))["elements"]
+            raw = http_get(url, data=urllib.parse.urlencode({"data": q}).encode(), timeout=240)
+            try:
+                els = json.loads(raw)["elements"]
+            except ValueError:
+                raise RuntimeError(f"{url} : réponse illisible : {raw[:300]!r}") from None
             break
         except Exception as e:  # noqa: BLE001
             last = e
+            print(f"Overpass {url} : {e}", file=sys.stderr)
     else:
         raise RuntimeError(f"Overpass : {last}")
     nodes = {e["id"]: e for e in els if e["type"] == "node"}
@@ -707,24 +718,32 @@ def refresh_sources(cache: dict, budget_s: float) -> None:
         if rid in seen:
             continue
         seen.add(rid)
-        age = now - (details.get(rid) or {}).get("t", 0)
-        if age > DETAIL_TTL:
+        det = details.get(rid) or {}
+        age = now - det.get("t", 0)
+        if age > DETAIL_TTL or ("names" not in det and age > 7200):  # jamais lue : réessai toutes les 2 h
             todo.append((-age, rid))
     todo.sort()
     done = failed = 0
+    errors: dict[str, int] = {}
     deadline = t0 + budget_s
-    with cf.ThreadPoolExecutor(max_workers=6) as pool:
-        for i in range(0, len(todo), 24):
+    with cf.ThreadPoolExecutor(max_workers=3) as pool:
+        for i in range(0, len(todo), 12):
             if time.time() > deadline:
                 break
-            batch = [rid for _, rid in todo[i:i + 24]]
+            batch = [rid for _, rid in todo[i:i + 12]]
             for rid, fut in [(rid, pool.submit(fetch_sr_detail, rid)) for rid in batch]:
                 try:
                     details[rid] = fut.result()
                     done += 1
-                except Exception:  # noqa: BLE001
-                    details[rid] = {**(details.get(rid) or {}), "t": now - DETAIL_TTL + 86400}  # réessai demain
+                except Exception as e:  # noqa: BLE001
+                    # réessai dans 2 h (le site limite parfois le nombre de requêtes)
+                    details[rid] = {**(details.get(rid) or {}), "t": now - DETAIL_TTL + 7200}
                     failed += 1
+                    msg = f"{type(e).__name__}: {getattr(e, 'code', '') or e}"[:120]
+                    errors[msg] = errors.get(msg, 0) + 1
+            time.sleep(0.3)
+    for msg, n in sorted(errors.items(), key=lambda x: -x[1])[:5]:
+        print(f"  fiche radar en échec ×{n} : {msg}", file=sys.stderr)
     print(f"fiches radars : {done} lues, {failed} en échec, {max(0, len(todo) - done - failed)} restantes")
 
 
