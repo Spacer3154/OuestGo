@@ -29,5 +29,13 @@
 -dontwarn com.discord.**
 -keepclasseswithmembernames class io.github.spacer3154.westgo.** { native <methods>; }
 
+# WorkManager (vigilance météo en arrière-plan) : Room crée sa base par réflexion
+# (WorkDatabase_Impl.<init>()) dès le lancement de l'app via androidx.startup. Sans ces règles, R8
+# supprime le constructeur et l'app plante au démarrage (0.2.26, 0.2.27).
+-keep class * extends androidx.room.RoomDatabase { <init>(); }
+-keep class androidx.work.impl.WorkDatabase_Impl { *; }
+-keep class * extends androidx.work.ListenableWorker { public <init>(android.content.Context, androidx.work.WorkerParameters); }
+-keep class * implements androidx.startup.Initializer { <init>(); }
+
 # Guidage en arrière-plan : service, suivi natif (GuidanceTracker) et leurs classes internes, gardés tels quels.
 -keep class io.github.spacer3154.westgo.Guidance** { *; }

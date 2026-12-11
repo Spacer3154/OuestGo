@@ -529,7 +529,8 @@ def build_network(net: dict, src: SourceData, settings: dict, out_dir: Path, sou
         })
 
     # timetable.json (+ shapes.json) : courses pour le calcul d'itinéraire et les fiches ligne
-    tt = write_timetable(tmp, g, per_trip, trips, gmap, published, [s["id"] for s in stops_out], cal, stops)
+    tt = write_timetable(tmp, g, per_trip, trips, gmap, published, [s["id"] for s in stops_out], cal, stops,
+                         [(s["lat"], s["lon"]) for s in stops_out])
 
     # fleet.json : parc de véhicules saisi à la main (pipeline/fleet/<id>.toml), facultatif
     fleet = load_fleet(net["id"])

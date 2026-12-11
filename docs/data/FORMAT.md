@@ -200,7 +200,8 @@ trouver `station_information` / `station_status` ou `free_bike_status`.
    "offsets": [[0, 2, 3, 6], [0, 2, 4, 8]],
    "trips": [[408, 0, 0], [416, 0, 1]],
    "no_board": [2],
-   "shape": 3
+   "shape": 3,
+   "platforms": [[1, 48.39112, -4.48602]]
  }]}
 ```
 
@@ -217,6 +218,9 @@ trouver `station_information` / `station_status` ou `free_bike_status`.
 - `no_board` (optionnel) : positions dans `stops` où la montée est interdite. Le dernier arrêt n'est
   jamais un point de montée.
 - `shape` (optionnel) : index du tracé dans `shapes.json`.
+- `platforms` (optionnel) : `[[position, lat, lon], …]`, position réelle du quai desservi quand elle est à
+  plus de 20 m de l'arrêt regroupé de `stops.json` (ex. quai de tram fusionné avec les arrêts de bus du
+  même nom). Le guidage et le tracé du trajet utilisent ces positions.
 
 ## `<id>/shapes.json` — tracés des lignes
 

@@ -45,7 +45,9 @@ public class GuidanceService extends Service {
     static final String ACTION_STOP = "io.github.spacer3154.westgo.guidance.STOP";
     static final String EXTRA_TITLE = "title";
     static final String EXTRA_TEXT = "text";
-    private static final long MIN_TIME_MS = 2000;
+    // une position par seconde (GPS) pendant le guidage ; le réseau, moins précis, toutes les 3 s
+    private static final long MIN_TIME_MS = 1000;
+    private static final long NETWORK_MIN_TIME_MS = 3000;
 
     /** Reçoit les positions et la demande d'arrêt (le plugin). */
     interface Sink {
@@ -164,7 +166,7 @@ public class GuidanceService extends Service {
         if (lm == null) return;
         for (String p : new String[] { LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER }) {
             try {
-                if (lm.getAllProviders().contains(p)) lm.requestLocationUpdates(p, MIN_TIME_MS, 0, listener, Looper.getMainLooper());
+                if (lm.getAllProviders().contains(p)) lm.requestLocationUpdates(p, LocationManager.GPS_PROVIDER.equals(p) ? MIN_TIME_MS : NETWORK_MIN_TIME_MS, 0, listener, Looper.getMainLooper());
             } catch (SecurityException | IllegalArgumentException e) {
                 Log.w(TAG, "Fournisseur " + p + " indisponible", e);
             }

@@ -335,6 +335,16 @@ html.pip .guide-mapbtns { display: none; }
 /* 0.2.24 : heures recalculées en direct pendant le trajet */
 .siv-time.siv-live { color: #86efac; }
 .siv-time.siv-late { color: #fcd34d; }
+/* correspondances intelligentes */
+.itin-tag-tr-warn { background: #ffedd5; color: #9a3412; }
+.itin-tag-tr-risk { background: #fee2e2; color: #991b1b; }
+.itin-wait-note-risk { color: #dc2626; font-weight: 600; }
+.guide-transfer { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+@media (prefers-color-scheme: dark) {
+  .itin-tag-tr-warn { background: #431407; color: #fed7aa; }
+  .itin-tag-tr-risk { background: #450a0a; color: #fecaca; }
+  .itin-wait-note-risk { color: #fca5a5; }
+}
 
 /* empreinte carbone (ADEME) */
 .itin-co2 { color: #166534; font-size: .85rem; margin-top: 2px; }

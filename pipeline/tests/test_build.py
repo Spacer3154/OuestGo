@@ -136,6 +136,10 @@ class BuildTest(unittest.TestCase):
         never = tt["services"].index("NEVER")
         self.assertEqual(tt["dates"][(TODAY + timedelta(days=3)).isoformat()].count(never), 1)
         self.assertEqual(by_route["R2"]["trips"][0][0], 1505)
+        # quai réel quand l'arrêt regroupé en est loin (PORT = PORT_1 + PORT_2, ~33 m du quai) ;
+        # GARE:1 est à ~13 m de la station : pas de quai publié (GARE:2, à ~27 m, l'est)
+        self.assertEqual(p["platforms"], [[1, 48.1, -4.1]])
+        self.assertEqual(by_route["R2"]["platforms"], [[0, 48.1005, -4.1005], [1, 48.0002, -4.0002]])
 
     def test_polyline(self):
         import timetable
