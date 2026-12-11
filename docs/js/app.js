@@ -826,8 +826,13 @@ async function renderLine(netId, routeId, tab = 'ligne', query, alive) {
   if (!data.directions.length) { view.replaceChildren(h('p.empty', 'Aucun arrêt connu pour cette ligne.')); return; }
   // direction : celle demandée (?dir=headsign), sinon la mémorisée, sinon la principale
   const wanted = query.get('dir') || sessionStorage.getItem(`dir:${netId}:${routeId}`);
-  let di = Math.max(0, data.directions.findIndex((d) => d.headsign === wanted));
   const highlight = query.get('arret');
+  // direction voulue (libellé exact, sinon destination) ; ligne en patte d'oie : la branche qui dessert l'arrêt demandé
+  const serves = (d) => !highlight || d.stops.some((s) => s.id === highlight);
+  let di = data.directions.findIndex((d) => (d.label || d.headsign) === wanted && serves(d));
+  if (di < 0) di = data.directions.findIndex((d) => d.headsign === wanted && serves(d));
+  if (di < 0) di = data.directions.findIndex((d) => d.headsign === wanted);
+  di = Math.max(0, di);
   const live = hasLiveVehicles(net);
   const fleet = await loadFleet(net);
   if (!alive()) return;
@@ -842,11 +847,11 @@ async function renderLine(netId, routeId, tab = 'ligne', query, alive) {
     const d = data.directions[di];
     const select = data.directions.length > 2
       ? h('select.dir-select', { 'aria-label': 'Direction', onchange: (e) => { di = +e.target.value; changed(); } },
-        data.directions.map((x, i) => h('option', { value: i, selected: i === di }, x.headsign)))
+        data.directions.map((x, i) => h('option', { value: i, selected: i === di }, x.label || x.headsign)))
       : null;
     dirBar.replaceChildren(
       badge(route),
-      h('div.dir-main', h('div.small.muted', 'Direction'), select || h('div.dir-name', '→ ', d.headsign)),
+      h('div.dir-main', h('div.small.muted', 'Direction'), select || h('div.dir-name', '→ ', d.label || d.headsign)),
       actionBtn('refresh', 'Actualiser maintenant', () => cd.now()),
       cd.el,
       data.directions.length > 1 ? actionBtn('swap', 'Changer de direction', () => { di = (di + 1) % data.directions.length; changed(); }) : null,
@@ -882,7 +887,7 @@ async function renderLine(netId, routeId, tab = 'ligne', query, alive) {
     draw();
   };
   const changed = async () => {
-    sessionStorage.setItem(`dir:${netId}:${routeId}`, data.directions[di].headsign);
+    sessionStorage.setItem(`dir:${netId}:${routeId}`, data.directions[di].label || data.directions[di].headsign);
     first = true;
     drawDir();
     draw();
@@ -1010,6 +1015,7 @@ function drawStopsList(body, net, route, d, data, { vs = [], live = false, fleet
   d.stops.forEach((s, i) => {
     const at = vs.filter((v) => v.at === i && !v.between);
     const after = vs.filter((v) => v.at === i && v.between);
+    if (s.fake && !at.length && !after.length) return; // aiguillage, point fictif : pas un arrêt pour les voyageurs
     const others = (s.routes || []).filter((r) => r !== route.id).map((r) => net.routesById.get(r)).filter(Boolean);
     const p = passages[i];
     const pass = p != null ? waitLabel(Math.floor(p - Math.floor(nowMin)), hhmm(p)) : '';

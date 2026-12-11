@@ -241,7 +241,7 @@ async function fetchTrips(url) {
   return promise;
 }
 
-// Passages en direct à un arrêt : [{ routeId, rel, sched }] en minutes depuis minuit aujourd'hui
+// Passages en direct à un arrêt : [{ routeId, rel, sched, seq, trip }] en minutes depuis minuit aujourd'hui
 // (sched = heure théorique quand le flux donne le retard, sinon null). null si aucun flux lisible.
 export async function liveDepartures(net, stopIds, now = new Date()) {
   const feeds = tripFeeds(net);
@@ -258,7 +258,7 @@ export async function liveDepartures(net, stopIds, now = new Date()) {
       if (!ids.has(u.stopId) || u.skipped || !u.time) continue;
       const rel = (u.time * 1000 - midnight) / 60000;
       const delay = u.delay ?? t.delay;
-      out.push({ routeId: t.routeId, rel, sched: delay != null ? rel - delay / 60 : null });
+      out.push({ routeId: t.routeId, rel, sched: delay != null ? rel - delay / 60 : null, seq: u.seq, trip: t });
     }
   }
   return out;

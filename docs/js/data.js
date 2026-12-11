@@ -5,6 +5,9 @@
 // Dans l'APK Android (Capacitor), les données embarquées vieillissent :
 // on tente d'abord celles publiées chaque nuit sur GitHub Pages
 // (URL du dépôt renommé WestGo, puis l'ancienne OuestGo).
+import { isFakeStop } from './raptor.js';
+
+export { isFakeStop };
 const PAGES_DATA = ['https://spacer3154.github.io/WestGo/data/', 'https://spacer3154.github.io/OuestGo/data/'];
 const isNative = !!globalThis.Capacitor?.isNativePlatform?.();
 const DATA_ROOTS = isNative ? [...PAGES_DATA, 'data/', 'sample-data/'] : ['data/', 'sample-data/'];
@@ -42,6 +45,7 @@ async function load(path) {
 export async function loadNetwork(network) {
   const [stops, routes] = await Promise.all([load(network.files.stops), load(network.files.routes)]);
   const routesById = new Map(routes.map((r) => [r.id, r]));
+  stops.forEach(isFakeStop);
   return { ...network, stops, routes, routesById };
 }
 
