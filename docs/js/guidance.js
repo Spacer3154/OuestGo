@@ -434,24 +434,37 @@ class Guidance {
   updatePresence() {
     const s = this.step;
     const at = (min) => this.day.getTime() + min * 60000;
+    const mode = (l) => this.ui.MODE[l.route.type] || 'Bus';
+    const net = (l) => this.graph.stops[l.from]?.net?.name;
     const line = (l) => {
-      const mode = this.ui.MODE[l.route.type] || 'Bus';
       const name = l.route.short_name && !/^\d{3,}$/.test(l.route.short_name) ? ` ${l.route.short_name}` : '';
-      const net = this.graph.stops[l.from]?.net?.name;
-      return `${mode}${name}${net ? ` ${net}` : ''}`;
+      return `${mode(l)}${name}${net(l) ? ` ${net(l)}` : ''}`;
     };
+    // Niveau « Réseau » : le mode et le réseau seulement (« En bus sur Bibus »).
+    const coarse = (l) => `${mode(l).toLowerCase()}${net(l) ? ` sur ${net(l)}` : ''}`;
+    const coarseState = 'Trajet avec WestGo';
     if (s.kind === 'walk') {
       setPresence({
         details: `À pied vers ${s.target.name}`,
         state: s.next ? `Puis ${line(s.next)} vers ${s.next.headsign}` : `Trajet vers ${this.to.label}`,
         end: at(s.leg.arr),
+        reseau: { details: 'À pied', state: s.next ? `Puis en ${coarse(s.next)}` : coarseState },
       });
     } else if (s.kind === 'wait') {
-      setPresence({ details: `Attend le ${line(s.leg)}`, state: `Direction ${s.leg.headsign}, à ${s.target.name}`, end: at(s.leg.dep) });
+      setPresence({
+        details: `Attend le ${line(s.leg)}`, state: `Direction ${s.leg.headsign}, à ${s.target.name}`, end: at(s.leg.dep),
+        reseau: { details: `Attend un ${coarse(s.leg)}`, state: coarseState },
+      });
     } else if (s.kind === 'ride') {
-      setPresence({ details: `En trajet : ${line(s.leg)}`, state: `Vers ${s.leg.headsign}, descente à ${s.target.name}`, end: at(s.leg.arr) });
+      setPresence({
+        details: `En trajet : ${line(s.leg)}`, state: `Vers ${s.leg.headsign}, descente à ${s.target.name}`, end: at(s.leg.arr),
+        reseau: { details: `En ${coarse(s.leg)}`, state: coarseState },
+      });
     } else {
-      setPresence({ details: `Arrivé à ${this.to.label}`, state: 'Trajet terminé avec WestGo' });
+      setPresence({
+        details: `Arrivé à ${this.to.label}`, state: 'Trajet terminé avec WestGo',
+        reseau: { details: 'Arrivé à destination', state: 'Trajet terminé avec WestGo' },
+      });
     }
   }
 

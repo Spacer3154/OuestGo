@@ -14,7 +14,7 @@ import { lineData, nextPassages, estimateVehicles, vehicleCoord, hhmm } from './
 import { checkForUpdate } from './update.js';
 import { loadAlerts, alertsForRoute, hasAlertsSource, closedStops, isStopClosed } from './alerts.js';
 import { liveVehicles, hasLiveVehicles, placeLive, liveDepartures, hasLiveDepartures } from './realtime.js';
-import { presenceSupported, isPresenceEnabled, setPresenceEnabled, setBrowsing } from './presence.js';
+import { presenceSupported, PRESENCE_LEVELS, getPresenceLevel, setPresenceLevel, setBrowsing } from './presence.js';
 import { networkLogo } from './logos.js';
 import { h, icon, badge, badges, waitLabel, isMajorType, isTramType, setDisruptedRoutes } from './ui.js';
 
@@ -603,7 +603,11 @@ async function renderStop(netId, stopId, _query, alive) {
     favBtn.setAttribute('aria-pressed', String(isFav));
     toast(isFav ? 'Ajouté aux favoris' : 'Retiré des favoris');
   };
-  setBrowsing(`Arrêt ${place.name}`, `Prochains départs${nets.loaded.get(netId)?.name ? ` · ${nets.loaded.get(netId).name}` : ''}`);
+  {
+    const netName = nets.loaded.get(netId)?.name;
+    setBrowsing(`Arrêt ${place.name}`, `Prochains départs${netName ? ` · ${netName}` : ''}`,
+      { details: 'Consulte un arrêt', state: netName ? `Réseau ${netName}` : 'WestGo, transports du Grand Ouest' });
+  }
   header({
     titleNode: h('div', h('h1', `Arrêt ${place.name}`), placeSubtitle(place, 'div.appbar-sub')),
     back: true,
@@ -712,7 +716,8 @@ async function renderLine(netId, routeId, tab = 'ligne', query, alive) {
   if (!route) { view.replaceChildren(h('p.empty', 'Ligne introuvable.')); return; }
   const data = await lineData(net, routeId);
   if (!alive()) return;
-  setBrowsing(`Ligne ${route.short_name || route.long_name || ''} · ${net.name}`, route.long_name && route.short_name ? route.long_name : 'WestGo, transports du Grand Ouest');
+  setBrowsing(`Ligne ${route.short_name || route.long_name || ''} · ${net.name}`, route.long_name && route.short_name ? route.long_name : 'WestGo, transports du Grand Ouest',
+    { details: 'Consulte une ligne', state: `Réseau ${net.name}` });
   // Info trafic : on attend au plus 2,5 s pour afficher la pastille de l'onglet
   const lineStopIds = [...new Set(data.directions.flatMap((d) => d.stops.flatMap((s) => s.stop_ids || [])))];
   const alertsP = loadAlerts(net).then((all) => alertsForRoute(all, route, lineStopIds));
@@ -1788,12 +1793,16 @@ function renderAbout() {
     h('p.small.muted', 'Les horaires affichés sont théoriques. Les positions des véhicules sont estimées à partir de ces horaires.'),
   ));
   if (presenceSupported()) {
-    const box = h('input', { type: 'checkbox' });
-    isPresenceEnabled().then((on) => { box.checked = on; });
-    box.addEventListener('change', () => setPresenceEnabled(box.checked));
+    const radios = PRESENCE_LEVELS.map(([key, label, desc]) => {
+      const input = h('input', { type: 'radio', name: 'discord-level', value: key });
+      input.addEventListener('change', () => { if (input.checked) setPresenceLevel(key); });
+      return [input, h('label.presence-level', input, h('span', h('strong', label), h('span.small.muted', desc)))];
+    });
+    getPresenceLevel().then((lvl) => radios.forEach(([input]) => { input.checked = input.value === lvl; }));
     $('view').append(h('div.prose',
       h('h2', 'Statut Discord'),
-      h('label', box, ' Afficher mon activité WestGo (page consultée, trajet en guidage) dans mon statut Discord'),
+      h('p', 'Ce que WestGo affiche de votre activité (page consultée, trajet en guidage) dans votre statut Discord :'),
+      h('div.presence-levels', { role: 'radiogroup', 'aria-label': 'Niveau de détail du statut Discord' }, radios.map(([, l]) => l)),
       h('p.small.muted', 'Passe par l\'application Discord installée sur ce téléphone. Aucun identifiant n\'est demandé.'),
     ));
   }
