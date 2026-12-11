@@ -16,7 +16,7 @@
 import { distanceM, walkMinutes, fmtTime, nextDepartureAfter } from './raptor.js';
 import { getSetting, setSetting } from './db.js';
 import { setPresence, clearPresence } from './presence.js';
-import { backgroundSupported, startBackground, updateBackground, nativeAlert, nativeSilence, stopBackground, setPip } from './background.js';
+import { backgroundSupported, startBackground, updateBackground, setNativePlan, nativeAlert, nativeSilence, stopBackground, setPip } from './background.js';
 import { liveDepartures, hasLiveDepartures } from './realtime.js';
 
 const GPS_FRESH_MS = 45000;
@@ -87,6 +87,9 @@ const cardinal = (deg) => CARDINAL[Math.round(deg / 45) % 8];
 
 // Mention d'arrêt : petit libellé (« Prochain arrêt », « Arrêt en cours ») au-dessus du nom.
 const stopTag = (h, label, name) => [h('small', { class: 'guide-tag' }, `${label} `), h('span', { class: 'guide-tagname' }, name)];
+
+// Texte brut d'un libellé fait de chaînes et d'éléments (pastille de ligne…).
+const flatText = (l) => (Array.isArray(l) ? l.map((x) => (typeof x === 'string' ? x : x.textContent)).join('') : String(l ?? ''));
 
 const distLabel = (m) => (m < 1000 ? `${Math.max(10, Math.round(m / 10) * 10)} m` : `${(m / 1000).toFixed(1).replace('.', ',')} km`);
 const minLabel = (m) => (m <= 0 ? 'maintenant' : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`);
@@ -237,11 +240,13 @@ class Guidance {
         onFix: (f) => { if (!this.stopped) this.onFix({ ...f, accuracy: f.accuracy || 50, at: Date.now() }); },
         onStop: () => { if (!this.stopped) this.onExit(); },
         onPip: (on) => this.setPipMode(on),
+        onState: (st) => this.syncFromNative(st),
       });
       if (r.ok) {
         this.bgHandles = r.handles;
         if (this.stopped) { stopBackground(this.bgHandles); return; }
         setPip(true);
+        setNativePlan(this.nativePlan());
         this.lastKey = ''; // envoie le texte de l'étape en cours à la notification
         this.update();
         return;
@@ -260,7 +265,7 @@ class Guidance {
 
   // Notification façon navigation : consigne, heure d'arrivée, pastille de ligne et barre du trajet.
   notifText(m = this.model()) {
-    const flat = (l) => (Array.isArray(l) ? l.map((x) => (typeof x === 'string' ? x : x.textContent)).join('') : String(l ?? ''));
+    const flat = flatText;
     const s = this.step;
     const leg = s.kind === 'wait' || s.kind === 'ride' ? s.leg : null;
     const look = {
@@ -277,6 +282,73 @@ class Guidance {
     const lastRide = s.kind === 'ride' && !this.steps.slice(this.i + 1).some((x) => x.kind === 'ride');
     const arr = s.kind === 'arrived' ? 'Trajet terminé' : `Arrivée à ${fmtTime(this.journey.arrMin + (lastRide ? Math.max(0, Math.round(this.rideDelay())) : 0))}`;
     return { title: flat(m.title), text: [m.big, arr].filter(Boolean).join(' · '), look, sub: flat(m.lines[0] || '') };
+  }
+
+  // Plan du trajet pour le suivi natif (Android) : il fait vivre la notification, les étapes et les alertes
+  // de descente quand le JavaScript est gelé en arrière-plan (voir GuidanceTracker.java).
+  nativePlan() {
+    const legs = this.journey.legs;
+    const t0 = legs[0]?.dep ?? this.journey.depMin;
+    const t1 = legs[legs.length - 1]?.arr ?? this.journey.arrMin;
+    const steps = this.steps.map((s) => {
+      const o = { kind: s.kind, name: s.target?.name || '', lat: s.target?.lat, lon: s.target?.lon };
+      const l = s.leg;
+      if (l) { o.dep = l.dep; o.arr = l.arr; }
+      if (s.kind === 'walk') {
+        o.dist = l.dist || 0;
+        o.title = `Marchez jusqu'à ${s.target.name}`;
+      } else if (s.kind === 'wait' || s.kind === 'ride') {
+        o.pts = s.pts.map((p) => ({ lat: p.lat, lon: p.lon, time: p.time, name: p.name }));
+        o.icon = this.ui.ICON[l.route.type] || '🚌';
+        o.badge = l.route.short_name && l.route.short_name.length <= 5 ? l.route.short_name : (this.ui.MODE[l.route.type] || 'Bus');
+        o.badgeColor = l.route.color || '#5b6b80';
+        o.badgeText = l.route.text_color || '#ffffff';
+        o.line = this.lineName(l);
+        o.headsign = l.headsign || '';
+        if (s.kind === 'wait') o.title = flatText(['Prenez ', this.ui.badge(l.route), ` direction ${l.headsign}`]);
+      }
+      return o;
+    });
+    return { dayMs: this.day.getTime(), arrMin: this.journey.arrMin, t0, t1, segments: this.progressBar().segments, steps };
+  }
+
+  // État envoyé au suivi natif avec chaque notification (il reprend la main si ces envois cessent).
+  nativeSync() {
+    const manual = !!this.manualStep;
+    this.manualStep = false;
+    return {
+      i: this.i,
+      progress: this.progress,
+      alighted: !!this.alightAt,
+      manual,
+      voice: !!this.voice,
+      delays: this.steps.map((s) => (s.leg && s.kind !== 'walk' ? this.delay(s.leg) : 0)),
+      gpsDelay: this.gpsDelay != null && Date.now() - this.gpsDelayAt < 90000 ? this.gpsDelay : null,
+    };
+  }
+
+  // Le suivi natif a fait avancer le guidage pendant que la WebView était gelée : on reprend son état.
+  syncFromNative(st) {
+    if (this.stopped || !st) return;
+    for (const k of st.alerted || []) this.alerted.add(k);
+    const i = Math.min(Number(st.i) || 0, this.steps.length - 1);
+    if (i > this.i) {
+      this.i = i;
+      this.minDist = Infinity;
+      this.gpsDelay = null;
+      this.offLine = false;
+      this.progress = Number(st.progress) || 0;
+      this.alightAt = st.alighted ? Date.now() : 0;
+      this.updatePresence();
+      this.drawTarget();
+      this.buildSiv();
+    } else if (i === this.i) {
+      this.progress = Math.max(this.progress, Number(st.progress) || 0);
+      if (st.alighted && !this.alightAt) this.alightAt = Date.now();
+    } else return;
+    this.lastKey = '';
+    this.update();
+    this.pollLive();
   }
 
   // Barre de progression : un segment par trajet à pied (gris) ou en véhicule (couleur de la ligne).
@@ -557,6 +629,7 @@ class Guidance {
   prev() {
     if (this.i === 0) return;
     this.i--;
+    this.manualStep = true; // le suivi natif accepte ce retour en arrière
     this.onStepChange(false);
   }
 
@@ -578,7 +651,7 @@ class Guidance {
   alert(key, text, { strong = false } = {}) {
     if (this.alerted.has(key)) return;
     this.alerted.add(key);
-    if (backgroundSupported()) { nativeAlert({ text, strong, speak: this.voice }); return; }
+    if (backgroundSupported()) { nativeAlert({ text, strong, speak: this.voice, key }); return; }
     if (navigator.vibrate) navigator.vibrate(strong ? [400, 150, 400, 150, 400] : [200]);
     if (strong) beep(3);
     if (this.voice) speak(text);
@@ -1035,13 +1108,17 @@ class Guidance {
     this.updateSiv();
     const key = JSON.stringify([this.i, m.tone, m.big, m.action, m.lines.map((l) => (Array.isArray(l) ? l.map((x) => (typeof x === 'string' ? x : x.textContent)).join('') : l)),
       typeof m.title === 'string' ? m.title : m.title.map((x) => (typeof x === 'string' ? x : x.textContent)).join('')]);
-    if (key === this.lastKey) return;
-    this.lastKey = key;
-    if (this.bgHandles) {
+    const changed = key !== this.lastKey;
+    // notification renvoyée aussi toutes les ~5 s (tick) : la barre avance, et le suivi natif sait que
+    // le JavaScript tourne encore (sans ces envois, il prend le relais)
+    if (this.bgHandles && (changed || Date.now() - (this.notifAt || 0) >= 4000)) {
+      this.notifAt = Date.now();
       const n = this.notifText(m);
-      updateBackground(n.title, n.text, n.look);
+      updateBackground(n.title, n.text, n.look, this.nativeSync());
       this.updatePipBar(n);
     }
+    if (!changed) return;
+    this.lastKey = key;
     this.panel.querySelector('.guide-count').textContent = `Étape ${Math.min(this.i + 1, this.steps.length)} / ${this.steps.length}`;
     let action = null;
     if (m.action === 'replan') {

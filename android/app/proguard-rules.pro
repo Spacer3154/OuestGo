@@ -36,3 +36,6 @@
 -keep class androidx.work.impl.WorkDatabase_Impl { *; }
 -keep class * extends androidx.work.ListenableWorker { public <init>(android.content.Context, androidx.work.WorkerParameters); }
 -keep class * implements androidx.startup.Initializer { <init>(); }
+
+# Guidage en arrière-plan : service, suivi natif (GuidanceTracker) et leurs classes internes, gardés tels quels.
+-keep class io.github.spacer3154.westgo.Guidance** { *; }

@@ -6,6 +6,7 @@ import android.content.res.Configuration;
 import android.os.Build;
 import android.os.Bundle;
 import android.util.Rational;
+import android.webkit.WebView;
 import androidx.activity.EdgeToEdge;
 import android.util.Log;
 import com.getcapacitor.BridgeActivity;
@@ -21,6 +22,21 @@ public class MainActivity extends BridgeActivity {
         registerDiscordPresence();
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
+        keepRendererAlive();
+    }
+
+    /**
+     * Le moteur JavaScript de la WebView tourne dans un processus à part, qu'Android peut ralentir ou geler
+     * quand l'app n'est plus visible : on lui demande de garder la priorité de l'app (qui a un service de
+     * premier plan pendant le guidage). Le suivi natif (GuidanceTracker) prend le relais s'il gèle quand même.
+     */
+    private void keepRendererAlive() {
+        try {
+            WebView wv = getBridge() != null ? getBridge().getWebView() : null;
+            if (wv != null) wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
+        } catch (Exception e) {
+            Log.w("WestGo", "Priorité de la WebView", e);
+        }
     }
 
     // ---------------------------------------------------------------- fenêtre flottante du guidage
