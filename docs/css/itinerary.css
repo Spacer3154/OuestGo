@@ -332,3 +332,18 @@ html.pip .guide-mapbtns { display: none; }
   .guide-tagname { color: #fff; }
   .itin-tag-late { background: #451a03; color: #fde68a; }
 }
+
+/* empreinte carbone (ADEME) */
+.itin-co2 { color: #166534; font-size: .85rem; margin-top: 2px; }
+.itin-co2 .itin-muted { color: var(--itin-muted); }
+.itin-co2-box { border-radius: 10px; background: #f0fdf4; color: #14532d; font-size: .9rem; }
+.itin-co2-box summary { cursor: pointer; display: flex; gap: 8px; align-items: center; padding: 8px 10px; list-style: none; }
+.itin-co2-box summary::-webkit-details-marker { display: none; }
+.itin-co2-box summary > span:nth-child(2) { flex: 1; min-width: 0; }
+.itin-co2-box[open] summary .itin-rs-chev { transform: rotate(45deg); }
+.itin-co2-box p { margin: 0; padding: 0 10px 8px 34px; }
+.itin-co2-box a { color: inherit; }
+@media (prefers-color-scheme: dark) {
+  .itin-co2 { color: #86efac; }
+  .itin-co2-box { background: #052e16; color: #bbf7d0; }
+}
