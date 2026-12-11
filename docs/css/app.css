@@ -431,3 +431,21 @@ h1, h2 { margin: 0; }
 .zone-banner.zone-over { outline: 3px solid #fff; animation: zone-blink 1s steps(2, start) infinite; }
 @keyframes zone-blink { to { filter: brightness(1.25); } }
 @media (prefers-reduced-motion: reduce) { .zone-banner.zone-over { animation: none; } }
+
+/* Stations-service (docs/js/stationspage.js) */
+.st-panel { flex: none; max-height: 46vh; overflow-y: auto; background: var(--bg); border-radius: 16px 16px 0 0; box-shadow: 0 -4px 16px rgba(5,21,47,.14); padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); display: grid; gap: 8px; }
+.st-fuels { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+.st-fuels .itin-chip { flex: none; border: 1.5px solid var(--line); background: transparent; color: inherit; border-radius: 999px; padding: 5px 11px; font: inherit; font-size: .85rem; cursor: pointer; }
+.st-fuels .itin-chip.on { background: var(--navy-2); border-color: var(--navy-2); color: #fff; font-weight: 700; }
+.st-status { margin: 0; }
+.st-list { margin: 0; }
+.st-row { width: 100%; text-align: left; background: none; border: 0; font: inherit; color: inherit; cursor: pointer; }
+.st-price { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.st-cheap { color: #16a34a; }
+.st-card { border: 1.5px solid var(--line); border-radius: 14px; padding: 10px 12px; display: grid; gap: 8px; }
+.st-card-head { display: flex; gap: 8px; align-items: flex-start; }
+.st-card-head > div { flex: 1; }
+.st-prices { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.st-prices li { display: grid; grid-template-columns: 1fr auto auto; gap: 10px; align-items: baseline; }
+.st-prices li.st-cur { font-weight: 700; }
+.st-src { margin: 0; }

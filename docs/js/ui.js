@@ -24,6 +24,7 @@ const PATHS = {
   upload: 'M12 20V9M7 14l5-5 5 5M5 4h14',
   walk: 'M13 4a1.5 1.5 0 1 0 0-.01M10 21l2-6 3 3v3M8 12l2-4 4 1 2 3M12 15l-1-4',
   car: 'M5 16v-4l2-5h10l2 5v4zM5 16v2.5M19 16v2.5M4 12h16M8 13.5h.01M16 13.5h.01',
+  fuel: 'M5 20V5a1 1 0 0 1 1-1h7a1 1 0 0 1 1 1v15M4 20h11M5 10h9M14 8l3 3v6a1.5 1.5 0 0 0 3 0v-7l-3-3',
 };
 
 export function icon(name, { size = 22, filled = false, cls = '' } = {}) {
