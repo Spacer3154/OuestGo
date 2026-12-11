@@ -434,3 +434,48 @@ html.pip .guide-mapbtns { display: none; }
 .itin-times { white-space: nowrap; }
 .itin-car-step > span:last-child { min-width: 0; overflow-wrap: anywhere; }
 .itin-car-sum { display: flex; flex-wrap: wrap; gap: 2px 10px; font-size: .92rem; }
+
+/* Étapes : bouton + et lignes d'étape */
+.itin-field-btns { display: flex; flex-direction: column; gap: 8px; flex: none; }
+.itin-addvia { font-size: 1.5rem; }
+.itin-addvia:disabled { opacity: .4; }
+.itin-vias { display: grid; gap: 8px; }
+.itin-vias:empty { display: none; }
+.itin-via { display: flex; gap: 6px; align-items: center; }
+.itin-input-via { flex: 1; min-width: 0; padding: 9px 12px; border-left: 4px solid #f59e0b; }
+.itin-via-del { flex: none; width: 32px; height: 32px; border-radius: 50%; border: 1.5px solid rgba(255,255,255,.6); background: transparent; color: #fff; font-size: 1.1rem; line-height: 1; }
+.itin-has-vias .dot-line { height: auto; flex: 1; min-height: 26px; }
+.itin-has-vias .itin-dots { align-self: stretch; padding: 16px 0; }
+
+/* Carte des itinéraires voiture : choix sur la carte, bulles de durée, bouton Éviter */
+.itin-carbox > .itin-cmap { position: relative; height: 50vh; min-height: 260px; margin: 0 -12px; max-width: none; }
+.itin-cmap > .itin-map { position: absolute; inset: 0; min-height: 0; border-radius: 0; }
+.itin-cmap-over { position: absolute; top: 10px; left: 10px; right: 54px; z-index: 2; display: grid; justify-items: start; gap: 6px; pointer-events: none; }
+.itin-cmap-over > * { pointer-events: auto; }
+.itin-cmap-btn { border: 0; border-radius: 999px; padding: 8px 14px; font-weight: 700; background: var(--itin-navy); color: #fff; box-shadow: 0 2px 8px rgba(5,21,47,.3); }
+.itin-cmap-btn.on { background: #f59e0b; color: #0b1526; }
+.itin-cmap-opts { background: var(--itin-bg); color: var(--itin-fg); border-radius: 14px; padding: 8px 10px 10px; box-shadow: 0 4px 16px rgba(5,21,47,.25); max-width: 100%; }
+.itin-cmap-hint { position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%); z-index: 2; pointer-events: none; white-space: nowrap;
+  font-size: .75rem; padding: 3px 10px; border-radius: 999px; background: rgba(11,21,38,.72); color: #fff; }
+.itin-bubble { display: grid; justify-items: start; gap: 0; border: 0; border-radius: 10px; padding: 4px 8px; font: inherit; font-size: .85rem; line-height: 1.15;
+  background: #334155; color: #fff; box-shadow: 0 2px 6px rgba(0,0,0,.3); cursor: pointer; position: relative; margin-bottom: 6px; white-space: nowrap; }
+.itin-bubble::after { content: ""; position: absolute; left: 50%; bottom: -6px; transform: translateX(-50%); border: 6px solid transparent; border-bottom: 0; border-top-color: #334155; }
+.itin-bubble.on { background: #2563eb; z-index: 3; }
+.itin-bubble.on::after { border-top-color: #2563eb; }
+.itin-bubble small { font-size: .72rem; opacity: .9; }
+.itin-cmap-panel { display: grid; gap: 8px; padding: 12px 4px 4px; }
+.itin-cmap-dur { font-size: 1.7rem; font-weight: 800; }
+.itin-cmap-via { font-size: 1rem; }
+.itin-cmap-actions { display: grid; grid-template-columns: 1fr 1.4fr; gap: 10px; }
+.itin-cmap-more { border: 1.5px solid var(--itin-line); background: transparent; color: inherit; border-radius: 999px; padding: 11px 14px; font-weight: 700; }
+.itin-cmap-others { display: grid; gap: 6px; padding: 4px 0; }
+.itin-cmap-alt { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: baseline; text-align: left; width: 100%;
+  border: 1px solid var(--itin-line); background: var(--itin-bg); color: inherit; border-radius: 12px; padding: 9px 12px; }
+.itin-cmap-alt span:nth-child(2) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* En-tête réduit quand la carte des itinéraires voiture est affichée */
+.itin-expand { display: none; }
+.itin-compact .itin-head { gap: 8px; padding-top: 8px; padding-bottom: 10px; }
+.itin-compact .itin-title, .itin-compact .itin-head > .itin-row, .itin-compact .itin-head > .itin-go { display: none; }
+.itin-compact .itin-expand { display: block; justify-self: start; background: transparent; border: 0; color: rgba(255,255,255,.8); font-size: .82rem; padding: 0; }
+.itin-compact .itin-input { padding-top: 9px; padding-bottom: 9px; }
