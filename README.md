@@ -53,6 +53,7 @@ Grâce aux agrégats régionaux publiés sur `transport.data.gouv.fr` (Bretagne,
 - **Calque Voies Cyclables :** Affichage des pistes protégées, voies vertes, véloroutes et arceaux vélos.
 
 ### 🧠 Calcul d'Itinéraire Intelligent
+- **Recherche par arrêt, adresse ou lieu :** Départ et arrivée par adresse postale (Base Adresse Nationale via la Géoplateforme IGN) ou par lieu : entreprises, supermarchés et commerces, institutions (mairies, hôpitaux, écoles…), monuments et sites touristiques (OpenStreetMap et BD TOPO).
 - **Correspondances garanties vs risquées :** Évaluation en temps réel du battement entre deux véhicules (badges Vert / Orange / Rouge) et protection contre les correspondances risquées sur les derniers départs.
 - **Correspondances inattendues mais efficaces :** Détection des jonctions piétonnes rapides entre arrêts proches et des « sauts de puce » en vélo en libre-service pour éviter les détours par le centre-ville.
 - **Surveillance des trajets de la veille :** Sauvegarde d'un trajet prévu pour le lendemain avec vérification automatique avant le départ et proposition d'un **Plan B** en cas de retard matinal.
