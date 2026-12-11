@@ -167,6 +167,7 @@ public class BackgroundGuidancePlugin extends Plugin implements GuidanceService.
                 notifyListeners("state", jso(tracker.stateJson()), true);
                 return;
             }
+            CarHub.jsAlive(sync);
             GuidanceService s = GuidanceService.instance;
             if (s != null) s.setText(title, text, look);
         });
@@ -178,7 +179,11 @@ public class BackgroundGuidancePlugin extends Plugin implements GuidanceService.
     public void setPlan(PluginCall call) {
         final JSONObject plan = call.getData();
         main.post(() -> {
-            tracker.setPlan(plan);
+            // Trajet en voiture (carguide.js) : suivi natif par CarHub (Android Auto, notification, voix),
+            // le suivi des transports (GuidanceTracker) ne connaît pas l'étape « drive ».
+            if ("drive".equals(plan.optString("mode"))) tracker.clear();
+            else tracker.setPlan(plan);
+            CarHub.setPlan(plan);
             main.removeCallbacks(ticker);
             main.postDelayed(ticker, TICK_MS);
         });
@@ -187,6 +192,12 @@ public class BackgroundGuidancePlugin extends Plugin implements GuidanceService.
 
     /** Suivi natif quand le JavaScript se tait : étapes, alertes et notification (fil principal). */
     private void driveNative() {
+        GuidanceTracker.Notif car = CarHub.driveNotif();
+        if (car != null) {
+            GuidanceService s = GuidanceService.instance;
+            if (s != null) s.setText(car.title, car.text, car.look);
+            return;
+        }
         if (!tracker.driving()) return;
         tracker.advance();
         GuidanceTracker.Notif n = tracker.render();
@@ -218,6 +229,12 @@ public class BackgroundGuidancePlugin extends Plugin implements GuidanceService.
     @Override
     public void load() {
         current = this;
+        // annonces du guidage voiture quand le JavaScript est gelé (CarHub)
+        CarHub.voice = (text, strong) -> {
+            vibrate(strong);
+            if (strong) beep(2);
+            speak(text, strong ? 900 : 0);
+        };
     }
 
     /** Active / coupe le passage en fenêtre flottante quand on quitte l'app pendant le guidage. */
@@ -248,7 +265,10 @@ public class BackgroundGuidancePlugin extends Plugin implements GuidanceService.
 
     private void stopService() {
         main.removeCallbacks(ticker);
-        main.post(tracker::clear);
+        main.post(() -> {
+            tracker.clear();
+            CarHub.clear();
+        });
         if (GuidanceService.sink == this) GuidanceService.sink = null;
         Context ctx = getContext();
         ctx.stopService(new Intent(ctx, GuidanceService.class));
@@ -284,7 +304,7 @@ public class BackgroundGuidancePlugin extends Plugin implements GuidanceService.
         final String key = call.getString("key");
         main.post(() -> {
             // alerte déjà donnée par le suivi natif (ou par le JavaScript avant son gel)
-            if (key != null && !tracker.alerted.add(key)) return;
+            if (key != null && !(CarHub.isDrive() ? CarHub.once(key) : tracker.alerted.add(key))) return;
             if (vibrate) vibrate(strong);
             if (strong) beep(3);
             if (speak && text != null && !text.isEmpty()) speak(text, strong ? 1400 : 0);
@@ -368,6 +388,7 @@ public class BackgroundGuidancePlugin extends Plugin implements GuidanceService.
     @Override
     protected void handleOnDestroy() {
         if (current == this) current = null;
+        CarHub.voice = null;
         stopService();
         main.removeCallbacksAndMessages(null);
         if (tts != null) {

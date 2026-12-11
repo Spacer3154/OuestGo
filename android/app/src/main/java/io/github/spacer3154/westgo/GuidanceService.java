@@ -86,6 +86,7 @@ public class GuidanceService extends Service {
             long now = System.currentTimeMillis();
             if (gps) lastGpsAt = now;
             else if (now - lastGpsAt < 15000) return;
+            CarHub.onLocation(l); // écran Android Auto
             Sink s = sink;
             if (s != null) s.onLocation(l);
         }
@@ -150,9 +151,17 @@ public class GuidanceService extends Service {
         if (t != null) title = t;
         if (x != null) text = x;
         if (l != null) look = l;
+        CarHub.setNotif(title, text, look); // écran Android Auto
         if (!running) return;
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         if (nm != null) nm.notify(NOTIF_ID, buildNotification());
+    }
+
+    /** Bouton « Arrêter » d'Android Auto : comme celui de la notification. */
+    void stopFromCar() {
+        Sink s = sink;
+        if (s != null) s.onStopRequested();
+        shutdown();
     }
 
     static boolean hasLocationPermission(Context ctx) {
@@ -281,6 +290,7 @@ public class GuidanceService extends Service {
     @Override
     public void onDestroy() {
         running = false;
+        CarHub.clear();
         if (instance == this) instance = null;
         if (lm != null) {
             try {
